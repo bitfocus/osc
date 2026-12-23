@@ -101,9 +101,9 @@ export type OscArgument = OscMetaArgument | OscArgument[]
 
 /**
  * An argument for writing.
- * With the strictTypes option, every argument must be typed. Without it, typed arguments are written as given, and the types
- * of other values are inferred: booleans as T/F, strings as s, numbers as f (float32), null/undefined as N, binary
- * data as b, and bigints as h (int64).
+ * With the strictTypes option, every argument must be typed. Without it, typed arguments are written as given, and the
+ * types of other values are inferred: booleans as T/F, strings as s, integers that fit in an int32 as i, other numbers
+ * as f (float32), null/undefined as N, binary data as b, and bigints as h (int64).
  */
 export type OscArgumentInput =
 	| OscMetaArgumentInput

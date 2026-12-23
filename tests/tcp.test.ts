@@ -6,7 +6,7 @@ import { ipv6Available, nextEvent, osc, slip, toArray } from './helpers.js'
 
 const message: OscMessageInput = { address: '/test/freq', args: [440] }
 /** message, as it is received: arguments are read with their types */
-const receivedMessage = { address: '/test/freq', args: [{ type: 'f', value: 440 }] }
+const receivedMessage = { address: '/test/freq', args: [{ type: 'i', value: 440 }] }
 
 const cleanup: Array<() => unknown> = []
 afterEach(async () => {

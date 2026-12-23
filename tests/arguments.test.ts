@@ -140,10 +140,10 @@ describe('readArguments', () => {
 
 	test('nested arrays', () => {
 		const written = osc.writeArguments([[1, [2, []], 3], 4], {})
-		expect(toArray(written).slice(0, 12)).toEqual(oscString(',[f[f[]]f]f'))
+		expect(toArray(written).slice(0, 12)).toEqual(oscString(',[i[i[]]i]i'))
 		expect(normalise(osc.readArguments(new DataView(written.buffer), { idx: 0 }))).toEqual([
-			[{ type: 'f', value: 1 }, [{ type: 'f', value: 2 }, []], { type: 'f', value: 3 }],
-			{ type: 'f', value: 4 },
+			[{ type: 'i', value: 1 }, [{ type: 'i', value: 2 }, []], { type: 'i', value: 3 }],
+			{ type: 'i', value: 4 },
 		])
 	})
 
@@ -162,8 +162,8 @@ describe('writeArguments', () => {
 	})
 
 	test('explicitly typed arguments are kept without strict types', () => {
-		const actual = osc.writeArguments([{ type: 'i', value: 1 }, 2], { strictTypes: false })
-		expect(toArray(actual)).toEqual([...oscString(',if'), 0, 0, 0, 1, 0x40, 0, 0, 0])
+		const actual = osc.writeArguments([{ type: 'i', value: 1 }, 2.5], { strictTypes: false })
+		expect(toArray(actual)).toEqual([...oscString(',if'), 0, 0, 0, 1, 0x40, 0x20, 0, 0])
 	})
 
 	test('type-only arguments write a tag but no data', () => {
@@ -326,8 +326,12 @@ describe('Type inference', () => {
 		{ name: 'true', value: true, type: 'T' },
 		{ name: 'false', value: false, type: 'F' },
 		{ name: 'a string', value: 'abc', type: 's' },
-		{ name: 'an integer', value: 1, type: 'f' },
+		{ name: 'an integer', value: 1, type: 'i' },
+		{ name: 'a negative integer', value: -0x80000000, type: 'i' },
+		{ name: 'an integer too large for an int32', value: 0x80000000, type: 'f' },
 		{ name: 'a float', value: 1.5, type: 'f' },
+		{ name: 'NaN', value: NaN, type: 'f' },
+		{ name: 'Infinity', value: Infinity, type: 'f' },
 		{ name: 'undefined', value: undefined, type: 'N' },
 		{ name: 'null', value: null, type: 'N' },
 		{ name: 'a Uint8Array', value: new Uint8Array(1), type: 'b' },
@@ -347,8 +351,9 @@ describe('Type inference', () => {
 
 	test('annotateArguments infers types, keeps typed arguments, and recurses into arrays', () => {
 		const typedArg: OscArgumentInput = { type: 'i', value: 3 }
-		expect(osc.annotateArguments([1, 'a', typedArg, [true, undefined]])).toEqual([
-			{ type: 'f', value: 1 },
+		expect(osc.annotateArguments([1, 1.5, 'a', typedArg, [true, undefined]])).toEqual([
+			{ type: 'i', value: 1 },
+			{ type: 'f', value: 1.5 },
 			{ type: 's', value: 'a' },
 			typedArg,
 			[

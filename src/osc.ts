@@ -1261,7 +1261,9 @@ export function inferTypeForArgument(arg: unknown): OscArgumentType {
 		case 'string':
 			return 's'
 		case 'number':
-			return 'f'
+			// An integer is an int32, as most devices expect, and as other OSC libraries send it; any other number
+			// (a fraction, or an integer too large for an int32) is a float32
+			return Number.isInteger(arg) && (arg as number) >= -0x80000000 && (arg as number) <= 0x7fffffff ? 'i' : 'f'
 		case 'bigint':
 			return 'h'
 		case 'undefined':

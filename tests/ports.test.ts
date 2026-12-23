@@ -6,7 +6,7 @@ import { int32, nextEvent, osc, slip, toArray, untypedOsc } from './helpers.js'
 
 const message: OscMessageInput = { address: '/test/freq', args: [440] }
 /** message, as it is received: arguments are read with their types */
-const receivedMessage = { address: '/test/freq', args: [{ type: 'f', value: 440 }] }
+const receivedMessage = { address: '/test/freq', args: [{ type: 'i', value: 440 }] }
 const encodedMessage = toArray(osc.writeOscPacket(message))
 
 /** An OscPort with a mocked sendRaw, standing in for a real transport */

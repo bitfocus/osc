@@ -18,18 +18,18 @@ const messageSpecs: Array<{
 }> = [
 	{
 		name: 'float and array example without strict types',
-		// Without types, the numbers must be interpreted as floats.
+		// Without types, integers are interpreted as int32s, and other numbers as floats.
 		bytes: [
-			0x2f, 0x63, 0x61, 0x72, 0x72, 0x69, 0x65, 0x72, 0x2f, 0x66, 0x72, 0x65, 0x71, 0, 0, 0, 0x2c, 0x66, 0x5b, 0x66,
-			0x66, 0x5d, 0, 0, 0x43, 0xdc, 0x33, 0x33, 66, 40, 0, 0, 66, 60, 0, 0,
+			0x2f, 0x63, 0x61, 0x72, 0x72, 0x69, 0x65, 0x72, 0x2f, 0x66, 0x72, 0x65, 0x71, 0, 0, 0, 0x2c, 0x66, 0x5b, 0x69,
+			0x66, 0x5d, 0, 0, 0x43, 0xdc, 0x33, 0x33, 0, 0, 0, 42, 66, 60, 0, 0,
 		],
-		message: { address: '/carrier/freq', args: [440.4, [42, 47]] },
+		message: { address: '/carrier/freq', args: [440.4, [42, 47.0000001]] },
 		expected: {
 			address: '/carrier/freq',
 			args: [
 				{ type: 'f', value: 440.4 },
 				[
-					{ type: 'f', value: 42 },
+					{ type: 'i', value: 42 },
 					{ type: 'f', value: 47 },
 				],
 			],
@@ -58,10 +58,10 @@ const messageSpecs: Array<{
 		name: 'single argument, without strict types (default options)',
 		bytes: [
 			0x2f, 0x6f, 0x73, 0x63, 0x69, 0x6c, 0x6c, 0x61, 0x74, 0x6f, 0x72, 0x2f, 0x34, 0x2f, 0x66, 0x72, 0x65, 0x71, 0x75,
-			0x65, 0x6e, 0x63, 0x79, 0, 0x2c, 0x66, 0, 0, 0x43, 0xdc, 0, 0,
+			0x65, 0x6e, 0x63, 0x79, 0, 0x2c, 0x69, 0, 0, 0, 0, 0x01, 0xb8,
 		],
 		message: { address: '/oscillator/4/frequency', args: 440 },
-		expected: { address: '/oscillator/4/frequency', args: [{ type: 'f', value: 440 }] },
+		expected: { address: '/oscillator/4/frequency', args: [{ type: 'i', value: 440 }] },
 		options: undefined,
 	},
 	{
@@ -162,7 +162,7 @@ describe('Messages', () => {
 
 	test('a single argument is read into an array, like any other number of arguments', () => {
 		const actual = osc.readOscMessage(new Uint8Array(messageSpecs[2].bytes))
-		expect(actual).toEqual({ address: '/oscillator/4/frequency', args: [{ type: 'f', value: 440 }] })
+		expect(actual).toEqual({ address: '/oscillator/4/frequency', args: [{ type: 'i', value: 440 }] })
 	})
 
 	test('gh-17: a float with strict types', () => {
@@ -338,11 +338,11 @@ describe('Bundles', () => {
 			1,
 			...int32(12),
 			...oscString('/a'),
-			...oscString(',f'),
-			0x3f,
-			0x80,
+			...oscString(',i'),
 			0,
 			0,
+			0,
+			1,
 		])
 	})
 
@@ -441,7 +441,7 @@ describe('Packets', () => {
 
 	test('readOscPacket needs no options, and ignores any that are given', () => {
 		const bytes = osc.writeOscMessage({ address: '/a', args: [1] })
-		const expected = { address: '/a', args: [{ type: 'f', value: 1 }] }
+		const expected = { address: '/a', args: [{ type: 'i', value: 1 }] }
 		expect(osc.readOscPacket(bytes)).toEqual(expected)
 		expect(osc.readOscPacket(bytes, { strictTypes: false })).toEqual(expected)
 	})
@@ -481,14 +481,14 @@ describe('Packets', () => {
 
 	test('gh-102: array-typed arguments without strict types', () => {
 		const options = { strictTypes: false }
-		const message = { address: '/float/andArray', args: [440.0, [42.0, 47.0]] }
+		const message = { address: '/float/andArray', args: [440.5, [42.5, 47]] }
 		expect(osc.readOscPacket(osc.writeOscPacket(message, options), options)).toEqual({
 			address: '/float/andArray',
 			args: [
-				{ type: 'f', value: 440 },
+				{ type: 'f', value: 440.5 },
 				[
-					{ type: 'f', value: 42 },
-					{ type: 'f', value: 47 },
+					{ type: 'f', value: 42.5 },
+					{ type: 'i', value: 47 },
 				],
 			],
 		})

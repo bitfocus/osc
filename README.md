@@ -164,7 +164,7 @@ Arguments are `{ type, value }` objects, where `type` is the OSC type tag. Recei
 | `N` | nil (read as `null`) | `{ type: "N" }` |
 | `I` | impulse (read as 1) | `{ type: "I" }` |
 
-When sending, an argument can also be a plain value, whose type is inferred: a boolean is `T` or `F`, a string `s`, a number `f` (so an integer is sent as a float), a `bigint` `h`, `null` or `undefined` `N`, and a `Uint8Array` or `ArrayBuffer` `b`. Set the `strictTypes` option to `true` to require every argument to be typed instead.
+When sending, an argument can also be a plain value, whose type is inferred: a boolean is `T` or `F`, a string `s`, an integer `i` (or `f` if it doesn't fit in an int32), any other number `f`, a `bigint` `h`, `null` or `undefined` `N`, and a `Uint8Array` or `ArrayBuffer` `b`. Set the `strictTypes` option to `true` to require every argument to be typed instead.
 
 Values that don't fit their type are clamped to the nearest value that does, rather than wrapping around: an int32 above 2^31 - 1 is sent as 2^31 - 1, and a colour channel above 255 as 255.
 
@@ -372,6 +372,7 @@ Bugs inherited from `osc` are fixed. Code that relied on them may notice:
 * A malformed packet received emits a `decodeError` event, where it emitted `error`, which crashed the process if nothing listened for it. Likewise a TCP framing error, such as an oversized packet. To keep logging them, listen for `decodeError`.
 * Sending an invalid packet emits an `error` event and sends nothing, where it emitted the error and then threw.
 * Argument values of the wrong type are invalid where they were sent as something else: `{ type: "f", value: "abc" }` was sent as NaN, `{ type: "i" }` and `{ type: "i", value: NaN }` as 0, `{ type: "s" }` as `"undefined"`, `{ type: "c", value: "ab" }` as `"a"`, a blob of `"abc"` as three zero bytes, a colour missing a channel with that channel as 0, and a 3-byte MIDI message padded with a 0 (see [Arguments](#arguments)). Numeric strings and numbers given for `s` and `S` are still converted.
+* An untyped integer argument is sent as an int32 (`i`), as most devices expect, where it was sent as a float (`f`), so `args: [5]` sends `i 5`, not `f 5.0`. Type it as `{ type: "f", value: 5 }` to send a float.
 * Sending on a TCP port before `open()` emits an `error` event, as for UDP, where it did nothing.
 * `ready` is emitted after `open`, as documented, where your own `open` listeners heard it after `ready`. A port given a `socket` emits `open` and `ready` once the constructor has returned, so they can be listened for, where a UDP port emitted them inside the constructor, and a TCP port never emitted `ready` for a connected socket.
 * Reopening an `OscTcpPort` discards any partly received packet from the old connection, which was read as the start of the first packet on the new one, delivering a stale message.
