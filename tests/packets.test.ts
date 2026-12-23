@@ -209,6 +209,69 @@ describe('Messages', () => {
 		expect(osc.isValidMessage({ address: 'a' })).toBe(false)
 		expect(osc.isValidMessage({ address: '' })).toBeFalsy()
 		expect(osc.isValidMessage({})).toBeFalsy()
+		expect(osc.isValidMessage({ address: 5 })).toBe(false)
+		expect(osc.isValidMessage(null)).toBe(false)
+		expect(osc.isValidMessage({ address: 'a' }, { lenientAddresses: true })).toBe(true)
+	})
+
+	test('isValidAddress', () => {
+		expect(osc.isValidAddress('/a')).toBe(true)
+		expect(osc.isValidAddress('a')).toBe(false)
+		expect(osc.isValidAddress(['/a'])).toBe(false)
+		const lenient = { lenientAddresses: true }
+		expect(osc.isValidAddress('/a', lenient)).toBe(true)
+		expect(osc.isValidAddress('node', lenient)).toBe(true)
+		expect(osc.isValidAddress('', lenient)).toBe(false)
+		expect(osc.isValidAddress('#bundle', lenient)).toBe(false)
+		expect(osc.isValidAddress(5, lenient)).toBe(false)
+	})
+
+	test.each([
+		{ name: 'a number', address: 5 },
+		{ name: 'an object', address: {} },
+		{ name: 'null', address: null },
+	])('writeOscMessage and writeOscPacket throw a validation error for an address that is $name', ({ address }) => {
+		expect(() => untypedOsc.writeOscMessage({ address })).toThrow('An OSC message must contain a valid address')
+		expect(() => untypedOsc.writeOscPacket({ address })).toThrow('An OSC message must contain a valid address')
+	})
+
+	describe('lenientAddresses', () => {
+		// The X32's reply to /node
+		const node = [...oscString('node'), ...oscString(',s'), ...oscString('ch/01/mix/fader 0.75')]
+		const nodeMessage: OscMessage = { address: 'node', args: [{ type: 's', value: 'ch/01/mix/fader 0.75' }] }
+		const lenient = { lenientAddresses: true }
+
+		test('without it, an address without a leading / is malformed', () => {
+			expect(() => osc.readOscPacket(new Uint8Array(node))).toThrow("didn't contain an OSC address or a #bundle")
+			expect(() => osc.readOscMessage(new Uint8Array(node))).toThrow('A malformed OSC address was found')
+		})
+
+		test('reads and writes addresses without a leading /', () => {
+			expect(osc.readOscPacket(new Uint8Array(node), lenient)).toEqual(nodeMessage)
+			expect(osc.readOscMessage(new Uint8Array(node), lenient)).toEqual(nodeMessage)
+			expect(toArray(osc.writeOscPacket(nodeMessage, lenient))).toEqual(node)
+			expect(toArray(osc.writeOscMessage(nodeMessage, lenient))).toEqual(node)
+		})
+
+		test('applies inside bundles', () => {
+			const bundled = { timeTag: { raw: [0, 1] as [number, number] }, packets: [nodeMessage] }
+			expect(() => osc.writeOscPacket(bundled)).toThrow('An OSC message must contain a valid address')
+			const bytes = osc.writeOscPacket(bundled, lenient)
+			expect(() => osc.readOscPacket(bytes)).toThrow("didn't contain an OSC address or a #bundle")
+			expect((osc.readOscPacket(bytes, lenient) as OscBundle).packets).toEqual([nodeMessage])
+		})
+
+		test('still rejects an empty address, or one starting with #', () => {
+			const empty = [...oscString(''), ...oscString(',')]
+			expect(() => osc.readOscPacket(new Uint8Array(empty), lenient)).toThrow("didn't contain an OSC address")
+			const hash = [...oscString('#nope'), ...oscString(',')]
+			expect(() => osc.readOscPacket(new Uint8Array(hash), lenient)).toThrow("didn't contain an OSC address")
+			expect(() => osc.writeOscPacket({ address: '#nope' }, lenient)).toThrow('must contain a valid address')
+		})
+	})
+
+	test('reading a message whose address has no terminating null throws', () => {
+		expect(() => osc.readOscPacket(new Uint8Array([0x2f, 0x61, 0x62, 0x63]))).toThrow('has no terminating null')
 	})
 })
 
@@ -341,7 +404,7 @@ describe('Bundles', () => {
 		{ name: 'no packets', value: { timeTag: osc.createOscTimeTag() } },
 	])('writeOscBundle throws for $name', ({ value }) => {
 		expect(() => untypedOsc.writeOscBundle(value)).toThrow(
-			"An OSC bundle must contain 'timeTag' and 'packets' properties"
+			"An OSC bundle must contain 'timeTag' and 'packets' (an array) properties"
 		)
 	})
 
@@ -349,6 +412,14 @@ describe('Bundles', () => {
 		expect(osc.isValidBundle({ timeTag: {}, packets: [] })).toBe(true)
 		expect(osc.isValidBundle({ packets: [] })).toBe(false)
 		expect(osc.isValidBundle({ timeTag: {} })).toBe(false)
+		expect(osc.isValidBundle({ timeTag: {}, packets: 5 })).toBe(false)
+		expect(osc.isValidBundle(null)).toBe(false)
+	})
+
+	test('a bundle element that is neither a message nor a bundle throws', () => {
+		expect(() => untypedOsc.writeOscBundle({ timeTag: { raw: [0, 1] }, packets: [{ foo: 1 }] })).toThrow(
+			'The specified packet was not recognized as a valid OSC message or bundle'
+		)
 	})
 })
 

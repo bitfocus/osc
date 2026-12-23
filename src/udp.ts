@@ -66,11 +66,17 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 		this.options.remoteAddress = this.options.remoteAddress || '127.0.0.1'
 		this.options.remotePort = this.options.remotePort !== undefined ? this.options.remotePort : 57121
 
-		this.on('open', () => this.listen())
+		const socket = (this.#socket = this.options.socket)
+		if (socket) {
+			this.listen(socket)
 
-		this.#socket = this.options.socket
-		if (this.#socket) {
-			this.emit('open', this.#socket)
+			// Once the constructor has returned, so that the listeners added to the new port hear them
+			process.nextTick(() => {
+				// Unless it was closed straight away
+				if (this.#socket !== socket) return
+				this.emit('open', socket)
+				this.emit('ready')
+			})
 		}
 	}
 
@@ -102,7 +108,9 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 				socket.setBroadcast(this.options.broadcast)
 			}
 
+			this.listen(socket)
 			this.emit('open', socket)
+			this.emit('ready')
 		})
 	}
 
@@ -112,12 +120,7 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 		return net.isIPv6(this.options.localAddress as string) ? 'udp6' : 'udp4'
 	}
 
-	private listen(): void {
-		const socket = this.#socket
-		if (!socket) {
-			return
-		}
-
+	private listen(socket: dgram.Socket): void {
 		socket.on('message', (msg, rinfo) => {
 			this.emit('data', msg, rinfo)
 		})
@@ -127,8 +130,6 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 			if (this.#socket === socket) this.#socket = undefined
 			this.emit('close')
 		})
-
-		this.emit('ready')
 	}
 
 	/**

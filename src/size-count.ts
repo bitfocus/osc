@@ -51,6 +51,11 @@ export class Decoder {
 		this.pending = new Uint8Array(0)
 	}
 
+	/** Discards any partly received packet, so that the next data is read as the start of a new stream */
+	reset(): void {
+		this.pending = new Uint8Array(0)
+	}
+
 	/**
 	 * Decodes a chunk of a stream. The onMessage callback will be invoked for each packet the data completes.
 	 *

@@ -177,6 +177,14 @@ export class Decoder {
 		return msg
 	}
 
+	/** Discards any partly decoded message, so that the next data is read as the start of a new stream */
+	reset(): void {
+		this.msgBuffer = new Uint8Array(this.bufferSize)
+		this.msgBufferIdx = 0
+		this.escape = false
+		this.discarding = false
+	}
+
 	handleMessageMaxError(): void {
 		if (this.onError) {
 			this.onError(

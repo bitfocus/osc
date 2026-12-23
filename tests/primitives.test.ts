@@ -37,12 +37,6 @@ describe('Strings', () => {
 		expect(toArray(actual)).toEqual(toArray(stringToDataView(padded)))
 	})
 
-	test('writeString converts other values to strings, as osc did', () => {
-		expect(toArray(untypedOsc.writeString(123))).toEqual(toArray(osc.writeString('123')))
-		expect(toArray(untypedOsc.writeString(true))).toEqual(toArray(osc.writeString('true')))
-		expect(toArray(untypedOsc.writeString(undefined))).toEqual(toArray(osc.writeString('undefined')))
-	})
-
 	test('writeString throws for a string containing a null character', () => {
 		expect(() => osc.writeString('a\u0000b')).toThrow(
 			'An OSC string cannot contain a null character. String was: "a\\u0000b"'
@@ -59,15 +53,22 @@ describe('Strings', () => {
 		expect(offsetState.idx).toBe(8)
 	})
 
-	test('readString of an unterminated string reads to the end and rounds the offset up', () => {
+	test('readString throws for an unterminated string', () => {
+		expect(() => osc.readString(stringToDataView('abcde'), { idx: 0 })).toThrow(
+			'An OSC string has no terminating null; the data ends before it does. String so far was: "abcde"'
+		)
+		expect(() => osc.readString(stringToDataView(''), { idx: 0 })).toThrow('no terminating null')
+	})
+
+	test('readString of a string whose padding is cut short rounds the offset up', () => {
 		const offsetState = { idx: 0 }
-		expect(osc.readString(stringToDataView('abcde'), offsetState)).toBe('abcde')
+		expect(osc.readString(stringToDataView('abcde\u0000'), offsetState)).toBe('abcde')
 		expect(offsetState.idx).toBe(8)
 	})
 
 	test('readString very long string', () => {
 		const expected = 'A'.repeat(400000)
-		expect(osc.readString(stringToDataView(expected), { idx: 0 })).toBe(expected)
+		expect(osc.readString(stringToDataView(expected + '\u0000'), { idx: 0 })).toBe(expected)
 	})
 
 	test('strings are encoded and decoded as utf-8', () => {
@@ -265,10 +266,6 @@ describe('Characters', () => {
 	test('writeChar32 writes the first character code', () => {
 		expect(toArray(osc.writeChar32('zebra'))).toEqual([0, 0, 0, 122])
 		expect(toArray(osc.writeChar32('é'))).toEqual([0, 0, 0, 233])
-	})
-
-	test('writeChar32 converts other values to strings', () => {
-		expect(toArray(untypedOsc.writeChar32(7))).toEqual([0, 0, 0, 55])
 	})
 
 	test('writeChar32 of an empty string writes 0', () => {

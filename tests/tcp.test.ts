@@ -42,7 +42,12 @@ type FakeSocket = net.Socket & { write: Mock; end: Mock; connect: Mock }
 
 /** A stand-in for a net.Socket */
 function fakeSocket(): FakeSocket {
-	return Object.assign(new EventEmitter(), { write: vi.fn(), end: vi.fn(), connect: vi.fn() }) as unknown as FakeSocket
+	return Object.assign(new EventEmitter(), {
+		write: vi.fn(),
+		end: vi.fn(),
+		connect: vi.fn(),
+		writable: true,
+	}) as unknown as FakeSocket
 }
 
 describe('OscTcpPort', () => {
@@ -212,6 +217,74 @@ describe('OscTcpPort', () => {
 		expect((await error)[0].code).toBe('ECONNREFUSED')
 	})
 
+	test("emits open, to the application's listeners, before ready", async () => {
+		const { port } = await startServer()
+		const client = new osc.OscTcpPort({ address: '127.0.0.1', port })
+		const events: string[] = []
+		client.on('open', () => events.push('open'))
+		const ready = nextEvent(client, 'ready')
+		client.on('ready', () => events.push('ready'))
+		client.open()
+		await ready
+		cleanup.push(() => client.socket!.destroy())
+		expect(events).toEqual(['open', 'ready'])
+	})
+
+	test('a packet cut short by a lost connection is not joined to the first packet after reconnecting', async () => {
+		const { server, port } = await startServer()
+		const client = new osc.OscTcpPort({ address: '127.0.0.1', port })
+		cleanup.push(() => client.socket!.destroy())
+		const received: string[] = []
+		client.on('message', (msg) => received.push(msg.address))
+
+		// The server sends the start of a packet, then the connection drops
+		let connection = nextEvent(server, 'oscConnection')
+		let ready = nextEvent(client, 'ready')
+		client.open()
+		await ready
+		let [serverPort] = await connection
+		const partial = slip.encode(osc.writeOscPacket({ address: '/first' }))
+		const data = nextEvent(client, 'data')
+		serverPort.socket!.write(partial.subarray(0, partial.length - 1))
+		await data
+		const closed = nextEvent(client, 'close')
+		serverPort.socket!.destroy()
+		await closed
+
+		connection = nextEvent(server, 'oscConnection')
+		ready = nextEvent(client, 'ready')
+		client.open()
+		await ready
+		;[serverPort] = await connection
+		const message = nextEvent(client, 'message')
+		// A SLIP packet starts with END too, which would otherwise finish the stale one
+		serverPort.send({ address: '/second' })
+		await message
+
+		expect(received).toEqual(['/second'])
+	})
+
+	test('a server connection, already connected, emits open and ready once constructed', async () => {
+		const { server, port } = await startServer()
+		const events: string[] = []
+		const ready = new Promise<OscTcpPort>((resolve) => {
+			server.once('oscConnection', (serverPort: OscTcpPort) => {
+				serverPort.on('open', () => events.push('open'))
+				serverPort.on('ready', () => {
+					events.push('ready')
+					resolve(serverPort)
+				})
+			})
+		})
+		const client = await connectClient(port)
+		const serverPort = await ready
+		expect(events).toEqual(['open', 'ready'])
+
+		const received = nextEvent(serverPort, 'message')
+		client.send(message)
+		expect((await received)[0]).toEqual(receivedMessage)
+	})
+
 	describe('with an existing socket', () => {
 		test('listens to the socket immediately', () => {
 			const socket = fakeSocket()
@@ -220,6 +293,18 @@ describe('OscTcpPort', () => {
 			for (const event of ['data', 'error', 'close', 'connect']) {
 				expect(socket.listenerCount(event)).toBe(1)
 			}
+		})
+
+		test('emits open once constructed, and ready only when a socket that is still connecting connects', async () => {
+			const socket = fakeSocket()
+			const port = new osc.OscTcpPort({ socket })
+			const events: unknown[][] = []
+			port.on('open', (s) => events.push(['open', s]))
+			port.on('ready', () => events.push(['ready']))
+			await new Promise((resolve) => process.nextTick(resolve))
+			expect(events).toEqual([['open', socket]])
+			socket.emit('connect')
+			expect(events).toEqual([['open', socket], ['ready']])
 		})
 
 		test('emits data, error, close and ready events from the socket', () => {
@@ -261,13 +346,23 @@ describe('OscTcpPort', () => {
 			}
 		})
 
-		test('sendRaw writes a Buffer to the socket', () => {
+		test('sendRaw writes the bytes to the socket, as they are', () => {
 			const socket = fakeSocket()
 			const port = new osc.OscTcpPort({ socket })
-			port.sendRaw(new Uint8Array([1, 2, 3]))
-			const [written] = socket.write.mock.calls[0]
-			expect(Buffer.isBuffer(written)).toBe(true)
-			expect(toArray(written)).toEqual([1, 2, 3])
+			const bytes = new Uint8Array([1, 2, 3])
+			port.sendRaw(bytes)
+			expect(socket.write).toHaveBeenCalledWith(bytes)
+		})
+
+		test('sendRaw emits an error, and writes nothing, once the socket is no longer writable', () => {
+			const socket = fakeSocket()
+			const port = new osc.OscTcpPort({ socket })
+			const onError = vi.fn()
+			port.on('error', onError)
+			socket.writable = false
+			port.sendRaw(new Uint8Array([1]))
+			expect(socket.write).not.toHaveBeenCalled()
+			expect(onError.mock.calls[0][0].message).toContain("Can't send packets on a closed port")
 		})
 
 		test('sendRaw emits write errors', () => {
@@ -290,12 +385,12 @@ describe('OscTcpPort', () => {
 		})
 	})
 
-	test('sendRaw does nothing without a socket', () => {
+	test('sending before open emits an error', () => {
 		const port = new osc.OscTcpPort({})
 		const onError = vi.fn()
 		port.on('error', onError)
 		port.send(message)
-		expect(onError).not.toHaveBeenCalled()
+		expect(onError.mock.calls[0][0].message).toContain("Can't send packets on a closed port")
 	})
 
 	test('close does nothing without a socket', () => {

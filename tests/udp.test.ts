@@ -203,12 +203,16 @@ describe('OscUdpPort', () => {
 		}
 	})
 
-	test('listen does nothing without a socket', () => {
-		const port = new osc.OscUdpPort({})
-		const onReady = vi.fn()
-		port.on('ready', onReady)
-		;(port as any).listen()
-		expect(onReady).not.toHaveBeenCalled()
+	test("emits open, to the application's listeners, before ready", async () => {
+		const port = new osc.OscUdpPort({ localAddress: '127.0.0.1', localPort: 0 })
+		openPorts.push(port)
+		const events: string[] = []
+		port.on('open', () => events.push('open'))
+		const ready = nextEvent(port, 'ready')
+		port.on('ready', () => events.push('ready'))
+		port.open()
+		await ready
+		expect(events).toEqual(['open', 'ready'])
 	})
 
 	test('sending without a socket emits an error', () => {
@@ -252,14 +256,29 @@ describe('OscUdpPort', () => {
 	})
 
 	describe('with an existing socket', () => {
-		test('is opened and ready immediately', () => {
+		test('listens to the socket immediately, and emits open then ready once constructed', async () => {
 			const socket = fakeSocket()
 			const port = new osc.OscUdpPort({ socket })
 			expect(port.socket).toBe(socket)
-
-			// Ready was emitted inside the constructor, so it's the socket listeners that show it was opened
 			expect(socket.listenerCount('message')).toBe(1)
 			expect(socket.listenerCount('close')).toBe(1)
+
+			const events: unknown[][] = []
+			port.on('open', (s) => events.push(['open', s]))
+			port.on('ready', () => events.push(['ready']))
+			await new Promise((resolve) => process.nextTick(resolve))
+			expect(events).toEqual([['open', socket], ['ready']])
+		})
+
+		test('emits neither open nor ready if closed straight away', async () => {
+			const socket = fakeSocket()
+			const port = new osc.OscUdpPort({ socket })
+			const onEvent = vi.fn()
+			port.on('open', onEvent)
+			port.on('ready', onEvent)
+			port.close()
+			await new Promise((resolve) => process.nextTick(resolve))
+			expect(onEvent).not.toHaveBeenCalled()
 		})
 
 		test('emits data from the socket', () => {

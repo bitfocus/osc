@@ -8,14 +8,17 @@
  */
 
 import net from 'node:net'
-import { OscStreamPort, type OscStreamPortOptions } from './port.js'
+import { emitClosedPortError, OscStreamPort, type OscStreamPortOptions } from './port.js'
 
 export interface OscTcpPortOptions extends OscStreamPortOptions {
 	/** The address to connect to. Defaults to 127.0.0.1. */
 	address?: string
 	/** The port to connect to. Defaults to 57121. */
 	port?: number
-	/** An existing socket to use, such as one accepted by a net.Server. The port listens to it immediately. */
+	/**
+	 * An existing socket to use, such as one accepted by a net.Server. The port listens to it immediately, and emits open
+	 * once constructed, and ready then too if the socket is already connected, or else once it connects.
+	 */
 	socket?: net.Socket
 }
 
@@ -40,11 +43,16 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 		o.address = o.address || '127.0.0.1'
 		o.port = o.port !== undefined ? o.port : 57121
 
-		this.on('open', () => this.listen())
-		this.#socket = this.options.socket
+		const socket = (this.#socket = this.options.socket)
+		if (socket) {
+			this.listen(socket)
 
-		if (this.#socket) {
-			this.emit('open', this.#socket)
+			// Once the constructor has returned, so that the listeners added to the new port hear them
+			process.nextTick(() => {
+				this.emit('open', socket)
+				// A socket that is still connecting emits ready when it connects
+				if (socket.readyState === 'open') this.emit('ready')
+			})
 		}
 	}
 
@@ -53,6 +61,9 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 		const o = this.options
 		address = address || o.address
 		port = port !== undefined ? port : o.port
+
+		// A new connection is a new stream, which mustn't be read as a continuation of a packet cut short on the old one
+		this.resetDecoder()
 
 		if (!this.#socket) {
 			this.#socket = net.connect({
@@ -63,12 +74,11 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 			this.#socket.connect(port as number, address as string)
 		}
 
+		this.listen(this.#socket)
 		this.emit('open', this.#socket)
 	}
 
-	private listen(): void {
-		const socket = this.#socket as net.Socket
-
+	private listen(socket: net.Socket): void {
 		// open() reconnects the same socket, which is already being listened to
 		if (this.#listeningTo === socket) return
 		this.#listeningTo = socket
@@ -92,14 +102,15 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 	}
 
 	override sendRaw(encoded: Uint8Array): void {
-		if (!this.#socket) {
+		// Not yet opened, or closed (by close(), or by the other end). A socket that is still connecting is writable, and
+		// sends what is written once it connects.
+		if (!this.#socket || !this.#socket.writable) {
+			emitClosedPortError(this)
 			return
 		}
 
-		const buf = Buffer.from(encoded)
-
 		try {
-			this.#socket.write(buf)
+			this.#socket.write(encoded)
 		} catch (err) {
 			this.emit('error', err as Error)
 		}

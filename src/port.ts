@@ -8,7 +8,7 @@
  */
 
 import { EventEmitter } from 'node:events'
-import { byteArray, nativeBuffer, readOscPacket, writeOscPacket, type ByteSource } from './osc.js'
+import { byteArray, readOscPacket, writeOscPacket, type ByteSource } from './osc.js'
 import * as sizeCount from './size-count.js'
 import * as slip from './slip.js'
 import type { OscBundle, OscMessage, OscOptions, OscPacket, OscPacketInput, OscReadTimeTag } from './types.js'
@@ -25,9 +25,15 @@ export interface OscPortEvents<TInfo = unknown> {
 	/** The underlying connection has closed. TCP passes whether this was due to an error. */
 	close: [hadError?: boolean]
 	/**
-	 * Something went wrong.
+	 * Something went wrong with the port, such as a socket error, or sending an invalid packet. Errors in the data
+	 * received are emitted as decodeError instead, so that a bad packet from the network can't crash the process.
 	 */
 	error: [error: Error]
+	/**
+	 * Data received couldn't be decoded: a malformed packet, or (for stream transports) a framing error, such as an
+	 * oversized packet. The data is dropped. Unlike error, nothing happens if this has no listener.
+	 */
+	decodeError: [error: Error, info: TInfo | undefined]
 	/** Raw data received by the transport, to be decoded. Transports emit this. */
 	data: [data: ByteSource, info: TInfo | undefined]
 	/** The bytes of each packet received */
@@ -106,7 +112,8 @@ export class OscPort<TInfo = unknown> extends EventEmitter<OscPortEvents<TInfo>>
 		const encoded = this.encodePacket(oscPacket)
 		if (!encoded) return
 
-		this.sendRaw(nativeBuffer(encoded), ...args)
+		// A Buffer over the same memory, rather than a copy
+		this.sendRaw(Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength), ...args)
 	}
 
 	/** Opens the underlying connection. Transports implement this. */
@@ -135,14 +142,22 @@ export class OscPort<TInfo = unknown> extends EventEmitter<OscPortEvents<TInfo>>
 	}
 
 	/**
-	 * Decodes a packet, emitting the raw, osc, and message or bundle events, or an error if it isn't valid.
+	 * Decodes a packet, emitting the raw, osc, and message or bundle events, or decodeError if it isn't valid.
 	 */
 	protected decodePacket(data: ByteSource, packetInfo?: TInfo): void {
 		const bytes = byteArray(data)
 		this.emit('raw', bytes, packetInfo)
 
+		let packet: OscPacket
 		try {
-			const packet = readOscPacket(bytes)
+			packet = readOscPacket(bytes, this.options)
+		} catch (err) {
+			this.emit('decodeError', err as Error, packetInfo)
+			return
+		}
+
+		// An exception thrown by a listener is a bug in the application, not bad data, so it is an error
+		try {
 			this.emit('osc', packet, packetInfo)
 			firePacketEvents(this, packet, undefined, packetInfo)
 		} catch (err) {
@@ -169,6 +184,8 @@ export interface OscStreamPortOptions extends OscPortOptions {
 /** Something that reassembles packets from a stream, such as slip.Decoder or sizeCount.Decoder */
 export interface OscStreamDecoder {
 	decode(data: Uint8Array): void
+	/** Discards any partly received packet, for a new stream */
+	reset(): void
 }
 
 /**
@@ -188,7 +205,7 @@ export class OscStreamPort<TInfo = unknown> extends OscPort<TInfo> {
 		o.framing = o.framing ?? 'slip'
 
 		const onMessage = (msg: Uint8Array) => this.decodePacket(msg, this.#framedPacketInfo)
-		const onError = (message: string) => this.emit('error', new Error(message))
+		const onError = (message: string) => this.emit('decodeError', new Error(message), this.#framedPacketInfo)
 
 		switch (o.framing) {
 			case 'slip':
@@ -203,6 +220,14 @@ export class OscStreamPort<TInfo = unknown> extends OscPort<TInfo> {
 			default:
 				throw new Error(`Unknown framing: ${String(o.framing)}. It must be 'slip', 'size-count' or 'none'`)
 		}
+	}
+
+	/**
+	 * Discards any partly received packet. A transport calls this when it starts a new stream, such as when reconnecting,
+	 * so that the end of a packet cut short on the old connection isn't joined to the start of the new one.
+	 */
+	protected resetDecoder(): void {
+		this.decoder?.reset()
 	}
 
 	protected override handleData(data: ByteSource, packetInfo: TInfo | undefined): void {

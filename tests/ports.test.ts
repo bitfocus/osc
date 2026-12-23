@@ -56,7 +56,7 @@ describe('OscPort', () => {
 		const onError = vi.fn()
 		port.on('error', onError)
 		expect((port as any).encodePacket({ address: 'nope' })).toBeUndefined()
-		expect(onError.mock.calls[0][0].message).toContain('packet was not recognized as a valid OSC')
+		expect(onError.mock.calls[0][0].message).toContain('An OSC message must contain a valid address')
 	})
 
 	test('a packet with a "buffer" property is not treated specially', () => {
@@ -101,20 +101,71 @@ describe('OscPort', () => {
 		expect(onMessage).toHaveBeenCalledWith(receivedMessage, undefined, undefined)
 	})
 
-	test('decoding a malformed packet emits an error and no message', () => {
+	test('decoding a malformed packet emits decodeError, with the packet info, and no message or error', () => {
 		const port = new osc.OscPort()
 		const onMessage = vi.fn()
 		const onError = vi.fn()
+		const onDecodeError = vi.fn()
 		port.on('message', onMessage)
 		port.on('error', onError)
+		port.on('decodeError', onDecodeError)
 
-		// "0oscillator/4/frequency" | ",f" | 440
+		// "\0est/freq" | ",f" | 440
 		const malformed = [...encodedMessage]
 		malformed[0] = 0
-		;(port as any).decodePacket(new Uint8Array(malformed))
+		;(port as any).decodePacket(new Uint8Array(malformed), 'info')
 
 		expect(onMessage).not.toHaveBeenCalled()
-		expect(onError.mock.calls[0][0].message).toContain("packet didn't contain an OSC address or a #bundle string")
+		expect(onError).not.toHaveBeenCalled()
+		expect(onDecodeError.mock.calls[0][0].message).toContain("packet didn't contain an OSC address or a #bundle string")
+		expect(onDecodeError.mock.calls[0][1]).toBe('info')
+	})
+
+	test('a malformed packet received without a decodeError (or error) listener does not throw', () => {
+		const port = new osc.OscPort()
+		expect(() => port.emit('data', new Uint8Array([1, 2, 3, 4]), undefined)).not.toThrow()
+	})
+
+	test('an exception thrown by a message listener is emitted as an error', () => {
+		const port = new osc.OscPort()
+		const err = new Error('listener failed')
+		const onError = vi.fn()
+		const onDecodeError = vi.fn()
+		port.on('message', () => {
+			throw err
+		})
+		port.on('error', onError)
+		port.on('decodeError', onDecodeError)
+		port.emit('data', new Uint8Array(encodedMessage), undefined)
+		expect(onError).toHaveBeenCalledWith(err)
+		expect(onDecodeError).not.toHaveBeenCalled()
+	})
+
+	test('reads addresses without a leading / with the lenientAddresses option', () => {
+		const node = osc.writeOscPacket({ address: 'node', args: ['ch/01/mix/fader 0.75'] }, { lenientAddresses: true })
+
+		const strict = new osc.OscPort()
+		const onDecodeError = vi.fn()
+		strict.on('decodeError', onDecodeError)
+		strict.emit('data', node, undefined)
+		expect(onDecodeError).toHaveBeenCalledTimes(1)
+
+		const lenient = new osc.OscPort({ lenientAddresses: true })
+		const onMessage = vi.fn()
+		lenient.on('message', onMessage)
+		lenient.emit('data', node, undefined)
+		expect(onMessage.mock.calls[0][0]).toEqual({
+			address: 'node',
+			args: [{ type: 's', value: 'ch/01/mix/fader 0.75' }],
+		})
+	})
+
+	test('send passes sendRaw a Buffer over the encoded packet, without copying it', () => {
+		const port = mockPort()
+		port.send(message)
+		const [sent] = port.sendRaw.mock.calls[0]
+		expect(Buffer.isBuffer(sent)).toBe(true)
+		expect(toArray(sent)).toEqual(encodedMessage)
 	})
 
 	test('gh-29: receiving Buffer-based blob messages', () => {
@@ -241,17 +292,41 @@ describe('OscStreamPort', () => {
 		expect(onMessage).toHaveBeenCalledWith(receivedMessage, undefined, 'info')
 	})
 
-	test('a SLIP decoder error is emitted as an Error', () => {
+	test('a SLIP decoder error is emitted as a decodeError, with the packet info', () => {
 		const port = new osc.OscStreamPort()
 		const decoder = (port as any).decoder as InstanceType<typeof slip.Decoder>
 		decoder.maxMessageSize = 4
 		decoder.msgBuffer = new Uint8Array(2)
-		const onError = vi.fn()
-		port.on('error', onError)
-		port.emit('data', new Uint8Array([slip.END, 1, 2, 3]), undefined)
-		expect(onError).toHaveBeenCalledTimes(1)
-		expect(onError.mock.calls[0][0]).toBeInstanceOf(Error)
-		expect(onError.mock.calls[0][0].message).toContain('The message is too large')
+		const onDecodeError = vi.fn()
+		port.on('decodeError', onDecodeError)
+		port.emit('data', new Uint8Array([slip.END, 1, 2, 3]), 'info')
+		expect(onDecodeError).toHaveBeenCalledTimes(1)
+		expect(onDecodeError.mock.calls[0][0]).toBeInstanceOf(Error)
+		expect(onDecodeError.mock.calls[0][0].message).toContain('The message is too large')
+		expect(onDecodeError.mock.calls[0][1]).toBe('info')
+	})
+
+	test.each(['slip', 'size-count'] as const)(
+		"resetDecoder discards a partly received packet, with framing '%s'",
+		(framing) => {
+			const port = new osc.OscStreamPort({ framing })
+			const onMessage = vi.fn()
+			port.on('message', onMessage)
+			const first = toArray(osc.writeOscPacket({ address: '/first' }))
+			const framed = (bytes: number[]) =>
+				framing === 'slip' ? toArray(slip.encode(bytes)) : [...int32(bytes.length), ...bytes]
+
+			// The end of the first packet never arrives
+			port.emit('data', new Uint8Array(framed(first).slice(0, 6)), undefined)
+			;(port as any).resetDecoder()
+			port.emit('data', new Uint8Array(framed(encodedMessage)), undefined)
+
+			expect(onMessage.mock.calls).toEqual([[receivedMessage, undefined, undefined]])
+		}
+	)
+
+	test("resetDecoder does nothing with framing 'none'", () => {
+		expect(() => (new osc.OscStreamPort({ framing: 'none' }) as any).resetDecoder()).not.toThrow()
 	})
 
 	test("with framing 'none', sends unframed packets", () => {
@@ -285,13 +360,13 @@ describe('OscStreamPort', () => {
 			])
 		})
 
-		test('emits an error for an invalid size', () => {
+		test('emits a decodeError for an invalid size', () => {
 			const port = new osc.OscStreamPort({ framing: 'size-count' })
-			const onError = vi.fn()
-			port.on('error', onError)
+			const onDecodeError = vi.fn()
+			port.on('decodeError', onDecodeError)
 			port.emit('data', new Uint8Array(int32(-1)), undefined)
-			expect(onError.mock.calls[0][0]).toBeInstanceOf(Error)
-			expect(onError.mock.calls[0][0].message).toContain("A packet's size (-1 bytes) is invalid")
+			expect(onDecodeError.mock.calls[0][0]).toBeInstanceOf(Error)
+			expect(onDecodeError.mock.calls[0][0].message).toContain("A packet's size (-1 bytes) is invalid")
 		})
 	})
 

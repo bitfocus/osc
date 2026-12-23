@@ -96,6 +96,32 @@ function clampedBytes(data: OscBinaryInput): Uint8Array {
 	return Uint8Array.from(data, (val) => clampInteger(val, 0, 255))
 }
 
+/**
+ * Converts a value written as a numeric type ('i', 'f' or 'd') to a number. Numbers (NaN included) and bigints are
+ * written as they are, and numeric strings, such as values from a config field, are converted. Anything else throws,
+ * rather than being written as NaN or 0.
+ */
+function toNumber(val: unknown, type: OscArgumentType): number {
+	if (typeof val === 'number') return val
+	if (typeof val === 'bigint') return Number(val)
+	if (typeof val === 'string' && val.trim() !== '' && !Number.isNaN(Number(val))) return Number(val)
+
+	throw new Error(`An '${type}' value must be a number or a numeric string. Value was: ` + describeValue(val))
+}
+
+/**
+ * Converts a value written as a string type ('s', 'S' or 'c') to a string. Numbers, bigints and booleans, such as values
+ * from a config field, are converted, as osc did. Anything else throws, rather than being written as eg "undefined".
+ */
+function toStringValue(val: unknown, type: OscArgumentType): string {
+	if (typeof val === 'string') return val
+	if (typeof val === 'number' || typeof val === 'bigint' || typeof val === 'boolean') return String(val)
+
+	throw new Error(
+		`An '${type}' value must be a string (or a number or boolean, which is converted). Value was: ` + describeValue(val)
+	)
+}
+
 /** Whether a value is a { type, value } argument (value is optional, for the types that have none) */
 function isTypedArgument(arg: unknown): arg is OscMetaArgumentInput {
 	return typeof arg === 'object' && arg !== null && typeof (arg as { type?: unknown }).type === 'string'
@@ -208,6 +234,7 @@ export function copyByteArray<T extends Uint8Array | number[]>(
 export function readString(dv: DataView, offsetState: OffsetState): string {
 	const charCodes: number[] = []
 	let idx = offsetState.idx
+	let terminated = false
 
 	for (; idx < dv.byteLength; idx++) {
 		const charCode = dv.getUint8(idx)
@@ -215,8 +242,17 @@ export function readString(dv: DataView, offsetState: OffsetState): string {
 			charCodes.push(charCode)
 		} else {
 			idx++
+			terminated = true
 			break
 		}
+	}
+
+	// OSC 1.0: an OSC-string is "followed by a null". Without one, the data was cut short.
+	if (!terminated) {
+		throw new Error(
+			'An OSC string has no terminating null; the data ends before it does. String so far was: ' +
+				JSON.stringify(textDecoder.decode(new Uint8Array(charCodes)))
+		)
 	}
 
 	// Round to the nearest 4-byte block.
@@ -233,9 +269,6 @@ export function readString(dv: DataView, offsetState: OffsetState): string {
  * @return a buffer containing the OSC-formatted string
  */
 export function writeString(str: string): Uint8Array {
-	// Other values, such as a number from a config field, are written as strings (as osc did), rather than failing
-	str = String(str)
-
 	// OSC 1.0: an OSC-string is "a sequence of non-null ASCII characters followed by a null". A null inside it would be
 	// read as its end, misreading everything after it.
 	if (str.includes('\u0000')) {
@@ -423,8 +456,8 @@ export function readChar32(dv: DataView, offsetState: OffsetState): string {
  * @param offset an offset into dv
  */
 export function writeChar32(str: string, dv?: DataView, offset?: number): Uint8Array {
-	// An empty string has no first character, and is written as 0. Other values are converted to strings first.
-	const charCode = String(str).charCodeAt(0)
+	// An empty string has no first character, and is written as 0
+	const charCode = str.charCodeAt(0)
 	return writePrimitive(charCode, dv, 'setUint32', 4, offset)
 }
 
@@ -588,7 +621,15 @@ export function readTimeTag(dv: DataView, offsetState: OffsetState): OscReadTime
  * @return raw bytes for the written time tag
  */
 export function writeTimeTag(timeTag: OscTimeTag): Uint8Array {
-	const raw = timeTag.raw ? timeTag.raw : jsToNTPTime(timeTag.native as number)
+	const tag = timeTag as Partial<OscTimeTag> | null | undefined
+	if (typeof tag !== 'object' || tag === null || !(Array.isArray(tag.raw) || typeof tag.native === 'number')) {
+		throw new Error(
+			'A time tag must be an object with a raw [seconds, fractions] array or a native timestamp. Time tag was: ' +
+				describeValue(timeTag)
+		)
+	}
+
+	const raw = tag.raw ? tag.raw : jsToNTPTime(tag.native as number)
 	const arr = new Uint8Array(8) // Two Unit32s.
 	const dv = new DataView(arr.buffer)
 
@@ -675,19 +716,19 @@ export interface ArgumentTypeSpec {
 
 // Unsupported, non-API.
 export const argumentTypes: Record<OscArgumentType, ArgumentTypeSpec> = {
-	i: { reader: readInt32, writer: writeInt32 },
+	i: { reader: readInt32, writer: (val: unknown) => writeInt32(toNumber(val, 'i')) },
 	h: { reader: readInt64, writer: writeInt64 },
-	f: { reader: readFloat32, writer: writeFloat32 },
-	s: { reader: readString, writer: writeString },
-	S: { reader: readString, writer: writeString },
+	f: { reader: readFloat32, writer: (val: unknown) => writeFloat32(toNumber(val, 'f')) },
+	s: { reader: readString, writer: (val: unknown) => writeString(toStringValue(val, 's')) },
+	S: { reader: readString, writer: (val: unknown) => writeString(toStringValue(val, 'S')) },
 	b: { reader: readBlob, writer: writeBlob },
 	t: { reader: readTimeTag, writer: writeTimeTag },
 	T: { reader: readTrue },
 	F: { reader: readFalse },
 	N: { reader: readNull },
 	I: { reader: readImpulse },
-	d: { reader: readFloat64, writer: writeFloat64 },
-	c: { reader: readChar32, writer: writeChar32 },
+	d: { reader: readFloat64, writer: (val: unknown) => writeFloat64(toNumber(val, 'd')) },
+	c: { reader: readChar32, writer: (val: unknown) => writeChar32(toStringValue(val, 'c')) },
 	r: { reader: readColor, writer: writeColor },
 	m: { reader: readMIDIBytes, writer: writeMIDIBytes },
 	// [] are special cased within read/writeArguments()
@@ -909,24 +950,29 @@ export function collectArguments(
  * Reads an OSC message.
  *
  * @param data an array of bytes to read from
- * @param _options ignored; reading has no options. It's kept so that existing calls, which pass it before the
- *   offset state, keep working.
+ * @param options read options (only lenientAddresses applies to reading)
  * @param offsetState an offsetState object that stores the current offset into dv
  * @return the OSC message, formatted as a JavaScript object containing "address" and "args" properties
  */
-export function readOscMessage(data: ByteSource, _options?: OscOptions, offsetState?: OffsetState): OscMessage {
+export function readOscMessage(data: ByteSource, options?: OscOptions, offsetState?: OffsetState): OscMessage {
 	const dv = dataView(data, (data as ArrayBufferView).byteOffset, (data as ArrayBufferView).byteLength)
 	offsetState = offsetState || {
 		idx: 0,
 	}
 
 	const address = readString(dv, offsetState)
-	return readMessageContents(address, dv, offsetState, dv.byteLength)
+	return readMessageContents(address, dv, offsetState, dv.byteLength, options)
 }
 
 // Unsupported, non-API function.
-export function readMessageContents(address: string, dv: DataView, offsetState: OffsetState, len: number): OscMessage {
-	if (address.indexOf('/') !== 0) {
+export function readMessageContents(
+	address: string,
+	dv: DataView,
+	offsetState: OffsetState,
+	len: number,
+	options?: OscOptions
+): OscMessage {
+	if (!isValidAddress(address, options)) {
 		throw new Error('A malformed OSC address was found while reading ' + 'an OSC message. String was: ' + address)
 	}
 
@@ -966,17 +1012,34 @@ export function collectMessageParts(
 export function writeOscMessage(msg: OscMessageInput, options?: OscOptions): Uint8Array {
 	options = options || defaults
 
-	if (!isValidMessage(msg)) {
-		throw new Error('An OSC message must contain a valid address. Message was: ' + describeValue(msg))
+	if (!isValidMessage(msg, options)) {
+		throw invalidAddressError(msg)
 	}
 
 	const msgCollection = collectMessageParts(msg, options)
 	return joinParts(msgCollection)
 }
 
-export function isValidMessage(msg: unknown): msg is OscMessageInput {
-	const address = (msg as { address?: unknown }).address
-	return !!address && (address as string).indexOf('/') === 0
+function invalidAddressError(msg: unknown): Error {
+	return new Error(
+		"An OSC message must contain a valid address, a string starting with '/' (or with the lenientAddresses option, " +
+			"any other string that doesn't start with '#'). Message was: " +
+			describeValue(msg)
+	)
+}
+
+export function isValidMessage(msg: unknown, options?: OscOptions): msg is OscMessageInput {
+	return typeof msg === 'object' && msg !== null && isValidAddress((msg as { address?: unknown }).address, options)
+}
+
+/**
+ * Whether a value is an OSC address: a string starting with '/', or with the lenientAddresses option, any other
+ * non-empty string that doesn't start with '#' (which marks a bundle).
+ */
+export function isValidAddress(address: unknown, options?: OscOptions): address is string {
+	if (typeof address !== 'string') return false
+	if (address[0] === '/') return true
+	return !!options?.lenientAddresses && address !== '' && address[0] !== '#'
 }
 
 // Unsupported, non-API function.
@@ -994,10 +1057,7 @@ export function collectBundlePackets(
 	addDataPart(writeTimeTag(bundle.timeTag), dataCollection)
 
 	for (let i = 0; i < bundle.packets.length; i++) {
-		const packet = bundle.packets[i]
-		const packetCollection = (packet as OscMessageInput).address
-			? collectMessageParts(packet as OscMessageInput, options)
-			: collectBundlePackets(packet as OscBundleInput, options)
+		const packetCollection = collectPacketParts(bundle.packets[i], options)
 
 		dataCollection.byteLength += packetCollection.byteLength
 		addDataPart(writeInt32(packetCollection.byteLength), dataCollection)
@@ -1017,7 +1077,7 @@ export function collectBundlePackets(
 export function writeOscBundle(bundle: OscBundleInput, options?: OscOptions): Uint8Array {
 	if (!isValidBundle(bundle)) {
 		throw new Error(
-			"An OSC bundle must contain 'timeTag' and 'packets' properties. " + 'Bundle was: ' + describeValue(bundle)
+			"An OSC bundle must contain 'timeTag' and 'packets' (an array) properties. Bundle was: " + describeValue(bundle)
 		)
 	}
 
@@ -1029,13 +1089,20 @@ export function writeOscBundle(bundle: OscBundleInput, options?: OscOptions): Ui
 
 export function isValidBundle(bundle: unknown): bundle is OscBundleInput {
 	return (
+		typeof bundle === 'object' &&
+		bundle !== null &&
 		(bundle as Partial<OscBundleInput>).timeTag !== undefined &&
-		(bundle as Partial<OscBundleInput>).packets !== undefined
+		Array.isArray((bundle as Partial<OscBundleInput>).packets)
 	)
 }
 
 // Unsupported, non-API function.
-export function readBundleContents(dv: DataView, offsetState: OffsetState, len: number): OscBundle {
+export function readBundleContents(
+	dv: DataView,
+	offsetState: OffsetState,
+	len: number,
+	options?: OscOptions
+): OscBundle {
 	const timeTag = readTimeTag(dv, offsetState)
 	const packets: OscPacket[] = []
 
@@ -1048,7 +1115,7 @@ export function readBundleContents(dv: DataView, offsetState: OffsetState, len: 
 			)
 		}
 
-		const packet = readOscPacket(dv, undefined, offsetState, packetLen)
+		const packet = readOscPacket(dv, options, offsetState, packetLen)
 		if (offsetState.idx > packetLen) {
 			throw new Error(`A bundle element's contents run past its size (${packetSize} bytes)`)
 		}
@@ -1068,15 +1135,14 @@ export function readBundleContents(dv: DataView, offsetState: OffsetState, len: 
  * Reads an OSC packet, which may consist of either a bundle or a message.
  *
  * @param data an array of bytes to read from
- * @param _options ignored; reading has no options. It's kept so that existing calls, which pass it before the
- *   offset state, keep working.
+ * @param options read options (only lenientAddresses applies to reading)
  * @param offsetState an offsetState object that stores the current offset into data
  * @param len the offset in data to read up to, for a bundle
  * @return a bundle or message object
  */
 export function readOscPacket(
 	data: ByteSource,
-	_options?: OscOptions,
+	options?: OscOptions,
 	offsetState?: OffsetState,
 	len?: number
 ): OscPacket {
@@ -1090,9 +1156,9 @@ export function readOscPacket(
 	const header = readString(dv, offsetState)
 
 	if (header === '#bundle') {
-		return readBundleContents(dv, offsetState, len)
-	} else if (header[0] === '/') {
-		return readMessageContents(header, dv, offsetState, len)
+		return readBundleContents(dv, offsetState, len, options)
+	} else if (isValidAddress(header, options)) {
+		return readMessageContents(header, dv, offsetState, len, options)
 	} else {
 		throw new Error(
 			"The header of an OSC packet didn't contain an OSC address or a #bundle string." + ' Header was: ' + header
@@ -1108,17 +1174,26 @@ export function readOscPacket(
  * @return an array of bytes containing the message
  */
 export function writeOscPacket(packet: OscPacketInput, options?: OscOptions): Uint8Array {
-	if (isValidMessage(packet)) {
-		return writeOscMessage(packet, options)
-	} else if (isValidBundle(packet)) {
-		return writeOscBundle(packet, options)
-	} else {
-		throw new Error(
-			'The specified packet was not recognized as a valid OSC message or bundle.' +
-				' Packet was: ' +
-				describeValue(packet)
-		)
+	return joinParts(collectPacketParts(packet, options || defaults))
+}
+
+/** Collects the parts of a message or bundle, throwing if it is neither */
+function collectPacketParts(packet: OscPacketInput, options: OscOptions): DataCollection {
+	const isObject = typeof packet === 'object' && packet !== null
+
+	// Something with an address is meant to be a message, so a bad address is reported as such
+	if (isObject && (packet as { address?: unknown }).address !== undefined) {
+		if (!isValidMessage(packet, options)) throw invalidAddressError(packet)
+		return collectMessageParts(packet, options)
 	}
+
+	if (isValidBundle(packet)) {
+		return collectBundlePackets(packet, options)
+	}
+
+	throw new Error(
+		'The specified packet was not recognized as a valid OSC message or bundle. Packet was: ' + describeValue(packet)
+	)
 }
 
 // Unsupported, non-API function.

@@ -74,16 +74,20 @@ And these events:
 | Event | Arguments | Description |
 | --- | --- | --- |
 | `open` | `socket` | The underlying socket has been opened (for UDP, bound). `ready` follows |
-| `ready` | | The port is ready to send and receive |
+| `ready` | | The port is ready to send and receive. For TCP, once connected |
 | `message` | `message`, `timeTag`, `info` | A message was received; `timeTag` is that of its bundle, if it was in one |
 | `bundle` | `bundle`, `timeTag`, `info` | A bundle was received. A `bundle` or `message` event follows for each packet in it |
 | `osc` | `packet`, `info` | A packet (message or bundle) was received |
 | `raw` | `data`, `info` | The bytes of each packet received, as a `Uint8Array` |
 | `data` | `data`, `info` | Each chunk of data the socket received, before it is decoded (and, for TCP, before the packets are reassembled from the framing) |
 | `close` | `hadError` | The port closed. For TCP, `hadError` says whether that was due to an error; for UDP it is `undefined` |
-| `error` | `error` | Something went wrong, such as a socket error, receiving a malformed packet, or sending an invalid one (which isn't sent). Always an `Error`; socket errors have a `code`, such as `"EADDRINUSE"` |
+| `error` | `error` | Something went wrong, such as a socket error, sending an invalid packet (which isn't sent), sending on a port that isn't open, or an exception thrown by one of your `message`, `bundle` or `osc` listeners. Always an `Error`; socket errors have a `code`, such as `"EADDRINUSE"` |
+| `decodeError` | `error`, `info` | Data was received that couldn't be decoded: a malformed packet, or for TCP a framing error such as an oversized packet. The data is dropped |
 
 For UDP, `info` is the sender's `dgram.RemoteInfo` (`address`, `port`, `family` and `size`). For TCP, it is `undefined`.
+
+> [!IMPORTANT]
+> As with any Node.js `EventEmitter`, an `error` event with no listener throws, which crashes the process unless something catches it. Always listen for `error`. Malformed packets received are emitted as `decodeError` instead, so that anyone on the network who sends one can't crash an application that forgot to; listen for `decodeError` too if you want to know about them.
 
 Both take an `options` object. All the options are optional, and the port keeps its own copy.
 
@@ -100,8 +104,9 @@ Both take an `options` object. All the options are optional, and the port keeps 
 | `broadcast` | Allow sending to broadcast addresses. Broadcast is IPv4 only, so this needs a udp4 socket | `false` |
 | `multicastTTL` | The time to live (number of hops) of multicast packets | |
 | `multicastMembership` | The multicast groups to join: an address, or an array of addresses or `{ address, interface }` objects | |
-| `socket` | An existing `dgram.Socket` to use, which you configure and bind; give `type` too if it is a udp6 socket. The port is open and ready as soon as it is constructed, so don't wait for `ready` | |
+| `socket` | An existing `dgram.Socket` to use, which you configure and bind; give `type` too if it is a udp6 socket. The port can send as soon as it is constructed, and emits `open` and `ready` once the constructor has returned | |
 | `strictTypes` | Require every argument sent to be typed, rather than inferring the types of plain values (see [Arguments](#arguments)) | `false` |
+| `lenientAddresses` | Accept addresses that don't start with `/`, both received and sent (see [Addresses](#addresses)) | `false` |
 
 ### TCP options
 
@@ -110,8 +115,9 @@ Both take an `options` object. All the options are optional, and the port keeps 
 | `address` | The address to connect to | `"127.0.0.1"` |
 | `port` | The port to connect to | 57121 |
 | `framing` | How packets are delimited in the stream, both sent and received: `"slip"`, SLIP (RFC 1055) with an END byte at each end of each packet, as OSC 1.1 requires; `"size-count"`, each packet prefixed with its size as a big-endian int32, as OSC 1.0 recommended; or `"none"`, no framing at all. `"none"` conforms to neither version of OSC: each chunk of data received is read as a whole packet, which only works while each packet arrives in a chunk of its own (small packets, sent far enough apart), but some devices expect it | `"slip"` |
-| `socket` | An existing `net.Socket` to use, such as one accepted by a `net.Server`, instead of connecting. The port listens to it straight away; it only emits `ready` if the socket connects after that, so not for one that is already connected | |
+| `socket` | An existing `net.Socket` to use, such as one accepted by a `net.Server`, instead of connecting. The port listens to it straight away, and emits `open` once the constructor has returned; then `ready` too, if the socket is already connected, or else once it connects | |
 | `strictTypes` | Require every argument sent to be typed, rather than inferring the types of plain values (see [Arguments](#arguments)) | `false` |
+| `lenientAddresses` | Accept addresses that don't start with `/`, both received and sent (see [Addresses](#addresses)) | `false` |
 
 Packets
 -------
@@ -160,9 +166,19 @@ Arguments are `{ type, value }` objects, where `type` is the OSC type tag. Recei
 
 When sending, an argument can also be a plain value, whose type is inferred: a boolean is `T` or `F`, a string `s`, a number `f` (so an integer is sent as a float), a `bigint` `h`, `null` or `undefined` `N`, and a `Uint8Array` or `ArrayBuffer` `b`. Set the `strictTypes` option to `true` to require every argument to be typed instead.
 
-Values that don't fit their type are clamped to the nearest value that does, rather than wrapping around: an int32 above 2^31 - 1 is sent as 2^31 - 1, and a colour channel above 255 as 255. A value typed as a string (`s`, `S` or `c`) that isn't one is converted to a string, so `{ type: "s", value: 5 }` sends `"5"`. A string can't contain a null character.
+Values that don't fit their type are clamped to the nearest value that does, rather than wrapping around: an int32 above 2^31 - 1 is sent as 2^31 - 1, and a colour channel above 255 as 255.
+
+Values of the wrong type are converted where that is unambiguous, such as values from a config field, and otherwise the packet is invalid (and isn't sent):
+
+* A numeric type (`i`, `f` or `d`) takes a number, a `bigint`, or a numeric string, so `{ type: "i", value: "5" }` sends 5. Anything else, such as `"abc"` or a missing value, is invalid, rather than being sent as NaN or 0.
+* A string type (`s`, `S` or `c`) takes a string, or a number, `bigint` or boolean, which is converted, so `{ type: "s", value: 5 }` sends `"5"`. Anything else, such as `undefined`, is invalid, rather than being sent as `"undefined"`. A string can't contain a null character.
+* A time tag (`t`) must have a `raw` array or a `native` number.
 
 Note that `JSON.stringify` can't serialise a `bigint`, so a received packet with an `h` argument can't be logged with it as it is.
+
+### Addresses
+
+A message's address must start with `/`, as OSC requires. Some devices break this rule: the Behringer X32 replies to `/node` with the address `node`, and the aliases set up by its `/batchsubscribe` look the same. Such packets are malformed, and are dropped (with a `decodeError`), unless you set the `lenientAddresses` option, which accepts any address that isn't empty and doesn't start with `#` (which marks a bundle), when receiving and when sending.
 
 ### Time tags
 
@@ -200,7 +216,7 @@ const bytes = writeOscPacket({ address: "/volume", args: [0.5] }); // a Uint8Arr
 const packet = readOscPacket(bytes); // { address: "/volume", args: [{ type: "f", value: 0.5 }] }
 ```
 
-`writeOscPacket(packet, options)` takes the same `strictTypes` option as the ports. `readOscMessage` and `writeOscMessage` do the same for just messages, and `writeOscBundle` for just bundles; read a bundle with `readOscPacket`. Reading has no options. Reading throws an `Error` for a malformed packet, and writing for an invalid one.
+`writeOscPacket(packet, options)` takes the same `strictTypes` and `lenientAddresses` options as the ports, and `readOscPacket(bytes, options)` the `lenientAddresses` option. `readOscMessage` and `writeOscMessage` do the same for just messages, and `writeOscBundle` for just bundles; read a bundle with `readOscPacket`. Reading throws an `Error` for a malformed packet, and writing for an invalid one.
 
 Writing your own transport
 --------------------------
@@ -210,7 +226,9 @@ The transports that osc.js had and this fork doesn't (Web Sockets, serial ports)
 * `OscPort`, for message-based transports, where each chunk of data received is one whole packet (like UDP, or Web Sockets).
 * `OscStreamPort`, for stream-based transports (like TCP, or serial ports). It frames the packets sent, and reassembles those received from data that may arrive split across chunks, as its `framing` option says (SLIP by default).
 
-The subclass implements `sendRaw(encoded)` to write the encoded bytes, emits `data` (with the bytes, and optionally some information about where they came from, which the `message` and other events pass on as `info`) for each chunk it receives, and emits `ready`, `close` and `error` as appropriate. It usually also implements `open()` and `close()`. Encoding, decoding, framing, and the `osc`, `message`, `bundle` and `raw` events are all handled by the base class, whose protected `encodePacket(packet)` and `decodePacket(data, info)` a subclass can override.
+The subclass implements `sendRaw(encoded)` to write the encoded bytes (a `Buffer`, when called by `send()`), emits `data` (with the bytes, and optionally some information about where they came from, which the `message` and other events pass on as `info`) for each chunk it receives, and emits `ready`, `close` and `error` as appropriate. It usually also implements `open()` and `close()`. Encoding, decoding, framing, and the `osc`, `message`, `bundle`, `raw` and `decodeError` events are all handled by the base class, whose protected `encodePacket(packet)` and `decodePacket(data, info)` a subclass can override.
+
+An `OscStreamPort` subclass that starts a new stream, such as by reconnecting, should call the protected `resetDecoder()` first, so that a packet cut short at the end of the old stream isn't joined to the start of the new one. Both framing decoders also have a `reset()` method, for a transport that uses them itself.
 
 ```javascript
 import { emitClosedPortError, OscStreamPort } from "@companion-app/osc/transport";
@@ -306,7 +324,7 @@ The package is an ES module. CommonJS code can still `require()` it, eg `const {
 So `unpackSingleArgs` is gone, and the `metadata` option, which now only affects sending (requiring every argument sent to be typed), is renamed `strictTypes`. Also:
 
 * 64-bit integers (`h`) are `bigint`s, rather than `Long` objects. Send them as `bigint`s, or numbers typed as `h`; a `Long` (or `{ high, low }`) is no longer accepted, so convert it with `BigInt(long.toString())`. Read values with `Number(value)` if they fit in a number.
-* Reading has no options. `readOscPacket` and `readOscMessage` accept and ignore one at runtime, but in TypeScript, passing `{ metadata: true }` is an error, so drop it. When writing, `{ metadata: true }` becomes `{ strictTypes: true }`.
+* Reading only takes the new `lenientAddresses` option. In TypeScript, passing `{ metadata: true }` to `readOscPacket` or `readOscMessage` is an error, so drop it. When writing, `{ metadata: true }` becomes `{ strictTypes: true }`.
 
 ### TCP options
 
@@ -348,7 +366,12 @@ An ES module's exports can't be replaced, so a test can't patch the module objec
 Bugs inherited from `osc` are fixed. Code that relied on them may notice:
 
 * Values that don't fit their type are clamped rather than wrapping, eg an int32 of 2^31 is sent as 2^31 - 1, not -2^31.
+* A malformed packet received emits a `decodeError` event, where it emitted `error`, which crashed the process if nothing listened for it. Likewise a TCP framing error, such as an oversized packet. To keep logging them, listen for `decodeError`.
 * Sending an invalid packet emits an `error` event and sends nothing, where it emitted the error and then threw.
+* Argument values of the wrong type are invalid where they were sent as something else: `{ type: "f", value: "abc" }` was sent as NaN, `{ type: "i" }` as 0, and `{ type: "s" }` as `"undefined"` (see [Arguments](#arguments)). Numeric strings and numbers given for strings are still converted.
+* Sending on a TCP port before `open()` emits an `error` event, as for UDP, where it did nothing.
+* `ready` is emitted after `open`, as documented, where your own `open` listeners heard it after `ready`. A port given a `socket` emits `open` and `ready` once the constructor has returned, so they can be listened for, where a UDP port emitted them inside the constructor, and a TCP port never emitted `ready` for a connected socket.
+* Reopening an `OscTcpPort` discards any partly received packet from the old connection, which was read as the start of the first packet on the new one, delivering a stale message.
 * Sending on a closed UDP port emits an `error` event, where it threw (dgram's "Not running" error), so a `try`/`catch` around `send()` no longer sees it; handle it in the `error` listener. Calling `close()` twice, or on a TCP port that was never opened, does nothing, where it threw.
 * The `error` event always carries an `Error`; sending on a port that was never opened emitted a string.
 * `port.socket` is `undefined` once a UDP port is closed, where it kept the closed socket.
@@ -357,7 +380,8 @@ Bugs inherited from `osc` are fixed. Code that relied on them may notice:
 * A closed `OscUdpPort` can be opened again, and so can one that failed to bind (eg with `EADDRINUSE`), which was left unusable.
 * Reopening an `OscTcpPort` with `open()` emits each event once, where every reopen added another copy of each event.
 * A 64-bit integer value that isn't a number or a `bigint` is converted if it is a numeric string, or else throws, where it was written as 0.
-* Reading is more forgiving of, and more correct about, packets from other implementations: messages without a type tag string, nested arrays, bundle element sizes, and blobs in packets that don't start at the beginning of their buffer.
+* Reading is more forgiving of, and more correct about, packets from other implementations: messages without a type tag string, nested arrays, bundle element sizes, and blobs in packets that don't start at the beginning of their buffer. But a string with no terminating null (a packet cut short) is malformed, where it was read to the end of the data.
+* An address that isn't a string is reported as an invalid address, rather than throwing a `TypeError`. Addresses without a leading `/` can be accepted with the `lenientAddresses` option.
 * Time tags are no longer sometimes a second early, and `osc.timeTag(secs, 0)` meant now, where `createOscTimeTag(secs, 0)` means the epoch.
 
 License

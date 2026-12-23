@@ -206,6 +206,58 @@ describe('writeArguments', () => {
 	})
 })
 
+describe('Argument values', () => {
+	const write = (type: string, value: unknown) =>
+		toArray(untypedOsc.writeArguments([{ type, value }], { strictTypes: true }).subarray(4))
+
+	test.each(['i', 'f', 'd'])("'%s' accepts numbers, bigints and numeric strings", (type) => {
+		expect(write(type, ' 5 ')).toEqual(write(type, 5))
+		expect(write(type, 5n)).toEqual(write(type, 5))
+		expect(write(type, '1e3')).toEqual(write(type, 1000))
+	})
+
+	test("'f' and 'd' write a NaN number as NaN", () => {
+		expect(write('f', NaN)).toEqual([...oscString(',f').slice(4), 0x7f, 0xc0, 0, 0])
+	})
+
+	test.each([
+		{ type: 'i', value: undefined },
+		{ type: 'i', value: 'abc' },
+		{ type: 'f', value: 'abc' },
+		{ type: 'f', value: '' },
+		{ type: 'd', value: null },
+		{ type: 'i', value: true },
+		{ type: 'f', value: {} },
+	])("'$type' throws for $value", ({ type, value }) => {
+		expect(() => write(type, value)).toThrow(`An '${type}' value must be a number or a numeric string. Value was: `)
+	})
+
+	test.each(['s', 'S', 'c'])("'%s' converts numbers, bigints and booleans, as osc did", (type) => {
+		expect(write(type, 123)).toEqual(write(type, '123'))
+		expect(write(type, 7n)).toEqual(write(type, '7'))
+		expect(write(type, true)).toEqual(write(type, 'true'))
+	})
+
+	test.each([
+		{ type: 's', value: undefined },
+		{ type: 'S', value: null },
+		{ type: 'c', value: {} },
+		{ type: 's', value: Symbol('x') },
+	])("'$type' throws for $value", ({ type, value }) => {
+		expect(() => write(type, value)).toThrow(`An '${type}' value must be a string (or a number or boolean`)
+	})
+
+	test("'t' throws for something that isn't a time tag", () => {
+		for (const value of [undefined, null, 5, {}, { raw: 5 }, { native: '5' }]) {
+			expect(() => write('t', value)).toThrow('A time tag must be an object with a raw [seconds, fractions] array')
+		}
+	})
+
+	test('a message with an invalid value throws, through writeOscPacket', () => {
+		expect(() => osc.writeOscPacket({ address: '/a', args: [{ type: 'i' } as any] })).toThrow("An 'i' value must be")
+	})
+})
+
 describe('Type inference', () => {
 	test.each([
 		{ name: 'true', value: true, type: 'T' },
