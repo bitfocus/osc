@@ -48,10 +48,10 @@ function describeValue(value: unknown): string {
 
 /**
  * Clamps a number to an integer range, so that out of range values are written as the nearest value that fits, rather
- * than wrapping around. Fractions are truncated, and NaN is 0, as DataView writes them.
+ * than wrapping around. Fractions are truncated. NaN has no integer value, so it throws, rather than being written as 0.
  */
-function clampInteger(val: number, min: number, max: number): number {
-	if (Number.isNaN(val)) return 0
+function clampInteger(val: number, min: number, max: number, what: string): number {
+	if (Number.isNaN(val)) throw new Error(`${what} can't be NaN`)
 	return Math.min(max, Math.max(min, Math.trunc(val)))
 }
 
@@ -59,7 +59,7 @@ const INT64_MIN = -(2n ** 63n)
 const INT64_MAX = 2n ** 63n - 1n
 
 /**
- * Converts a number or bigint to an int64 value, clamped to its range (with fractions truncated, and NaN as 0).
+ * Converts a number or bigint to an int64 value, clamped to its range (with fractions truncated; NaN throws).
  * Numeric strings, such as values from a config field, are accepted too; integer strings are read exactly, even beyond
  * the precision of a number. Anything else throws, rather than being written as some arbitrary value.
  */
@@ -80,7 +80,7 @@ function toInt64(val: unknown): bigint {
 	}
 
 	if (Number.isFinite(num)) return clampInt64(BigInt(Math.trunc(num)))
-	if (Number.isNaN(num)) return 0n
+	if (Number.isNaN(num)) throw new Error("An int64 ('h') value can't be NaN")
 	return num > 0 ? INT64_MAX : INT64_MIN
 }
 
@@ -90,10 +90,21 @@ function clampInt64(int: bigint): bigint {
 	return int
 }
 
-/** Bytes to write: binary data as it is, and an array of numbers with each clamped to a byte */
-function clampedBytes(data: OscBinaryInput): Uint8Array {
+/**
+ * Bytes to write: binary data as it is, and an array of numbers with each clamped to a byte. Anything else throws, rather
+ * than being written as some arbitrary bytes: a string or a plain object (such as a Buffer that went through JSON) isn't
+ * binary data.
+ */
+function clampedBytes(data: unknown, what: string): Uint8Array {
 	if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) return byteArray(data)
-	return Uint8Array.from(data, (val) => clampInteger(val, 0, 255))
+	if (Array.isArray(data) && data.every((val) => typeof val === 'number' && !Number.isNaN(val))) {
+		return Uint8Array.from(data as number[], (val) => clampInteger(val, 0, 255, 'A byte'))
+	}
+
+	throw new Error(
+		`${what} must be a Uint8Array (or Buffer), an ArrayBuffer, another typed array or an array of numbers. Value was: ` +
+			describeValue(data)
+	)
 }
 
 /**
@@ -109,8 +120,44 @@ function toNumber(val: unknown, type: OscArgumentType): number {
 	throw new Error(`An '${type}' value must be a number or a numeric string. Value was: ` + describeValue(val))
 }
 
+/** Converts a value written as an int32 ('i'). As for the other numeric types, but NaN throws, as it has no int32 value */
+function toInt32(val: unknown): number {
+	const num = toNumber(val, 'i')
+	if (Number.isNaN(num)) throw new Error("An int32 ('i') value can't be NaN")
+	return num
+}
+
 /**
- * Converts a value written as a string type ('s', 'S' or 'c') to a string. Numbers, bigints and booleans, such as values
+ * Checks a value written as a character ('c'): a string of exactly one character. Anything else throws, rather than
+ * being truncated to its first character, or written as 0 when empty.
+ */
+function toChar(val: unknown): string {
+	if (typeof val === 'string') {
+		const codePoint = val.codePointAt(0)
+		// A character outside the Basic Multilingual Plane (eg an emoji) is two UTF-16 code units, but one character
+		if (codePoint !== undefined && val.length === String.fromCodePoint(codePoint).length) return val
+	}
+
+	throw new Error("A 'c' value must be a string of exactly one character. Value was: " + describeValue(val))
+}
+
+/** Checks a value written as a colour ('r'): an object with r, g, b and a numbers */
+function toColor(val: unknown): OscColor {
+	if (typeof val === 'object' && val !== null) {
+		const color = val as Record<string, unknown>
+		if (['r', 'g', 'b', 'a'].every((key) => typeof color[key] === 'number' && !Number.isNaN(color[key]))) {
+			return val as OscColor
+		}
+	}
+
+	throw new Error(
+		"An 'r' value must be an object with r, g and b numbers from 0 to 255, and an a number from 0 to 1. Value was: " +
+			describeValue(val)
+	)
+}
+
+/**
+ * Converts a value written as a string type ('s' or 'S') to a string. Numbers, bigints and booleans, such as values
  * from a config field, are converted, as osc did. Anything else throws, rather than being written as eg "undefined".
  */
 function toStringValue(val: unknown, type: OscArgumentType): string {
@@ -351,7 +398,7 @@ export function readInt32(dv: DataView, offsetState: OffsetState): number {
  * @param offset an offset into dv
  */
 export function writeInt32(val: number, dv?: DataView, offset?: number): Uint8Array {
-	return writePrimitive(clampInteger(val, -0x80000000, 0x7fffffff), dv, 'setInt32', 4, offset)
+	return writePrimitive(clampInteger(val, -0x80000000, 0x7fffffff, "An int32 ('i') value"), dv, 'setInt32', 4, offset)
 }
 
 /**
@@ -371,7 +418,7 @@ export function readInt64(dv: DataView, offsetState: OffsetState): bigint {
 /**
  * Writes an OSC int64 ("h") value.
  *
- * @param val the number to write; values outside the range of an int64 are clamped, and fractions truncated
+ * @param val the number to write; values outside the range of an int64 are clamped, fractions truncated, and NaN throws
  * @param dv a DataView instance to write the number into
  * @param offset an offset into dv
  * @return the written bytes; when writing into dv, its whole buffer, like the other writers
@@ -444,21 +491,23 @@ export function writeFloat64(val: number, dv?: DataView, offset?: number): Uint8
  * @return a string containing the read character
  */
 export function readChar32(dv: DataView, offsetState: OffsetState): string {
-	const charCode = readPrimitive(dv, 'getUint32', 4, offsetState)
-	return String.fromCharCode(charCode)
+	const charCode: number = readPrimitive(dv, 'getUint32', 4, offsetState)
+	// Read the character as a code point (UTF-32), so one outside the Basic Multilingual Plane survives; a value that
+	// isn't a code point at all is read as the replacement character
+	return charCode <= 0x10ffff ? String.fromCodePoint(charCode) : '\ufffd'
 }
 
 /**
  * Writes an OSC 32-bit ASCII character ("c") value.
  *
- * @param str the string from which the first character will be written
+ * @param str the character to write, as a string of exactly one character (anything else throws). It is written as its
+ * code point, so a character outside the Basic Multilingual Plane, such as an emoji, is written whole.
  * @param dv a DataView instance to write the character into
  * @param offset an offset into dv
  */
 export function writeChar32(str: string, dv?: DataView, offset?: number): Uint8Array {
-	// An empty string has no first character, and is written as 0
-	const charCode = str.charCodeAt(0)
-	return writePrimitive(charCode, dv, 'setUint32', 4, offset)
+	const codePoint = toChar(str).codePointAt(0) as number
+	return writePrimitive(codePoint, dv, 'setUint32', 4, offset)
 }
 
 /**
@@ -481,11 +530,11 @@ export function readBlob(dv: DataView, offsetState: OffsetState): Uint8Array {
 /**
  * Writes a raw collection of bytes as an OSC blob.
  *
- * @param data a collection of octets
+ * @param data a collection of octets: binary data, or an array of numbers (anything else throws)
  * @return a buffer containing the OSC-formatted blob
  */
 export function writeBlob(data: OscBinaryInput): Uint8Array {
-	const bytes = clampedBytes(data)
+	const bytes = clampedBytes(data, "A blob ('b') value")
 
 	const len = bytes.byteLength
 	const paddedLen = (len + 3) & ~0x03
@@ -521,14 +570,19 @@ export function readMIDIBytes(dv: DataView, offsetState: OffsetState): Uint8Arra
 /**
  * Writes an OSC 4-byte MIDI message.
  *
- * @param bytes a 4-element array consisting of the port ID, status, data1 and data1 bytes
+ * @param bytes the port ID, status, data1 and data2 bytes: exactly 4 of them (any other number throws)
  * @return the written message
  */
 export function writeMIDIBytes(bytes: OscBinaryInput): Uint8Array {
-	const arr = new Uint8Array(4)
-	arr.set(clampedBytes(bytes))
+	const midi = clampedBytes(bytes, "A MIDI ('m') value")
+	if (midi.byteLength !== 4) {
+		throw new Error(
+			"A MIDI ('m') value must be exactly 4 bytes: port id, status, data 1 and data 2. Value was: " +
+				describeValue(Array.from(midi))
+		)
+	}
 
-	return arr
+	return Uint8Array.from(midi)
 }
 
 /**
@@ -555,12 +609,13 @@ export function readColor(dv: DataView, offsetState: OffsetState): OscColor {
 /**
  * Writes an OSC RGBA colour value.
  *
- * @param color a colour object containing r, g, b, and a properties
+ * @param color a colour object containing r, g, b, and a numbers (anything else, or NaN, throws)
  * @return a byte array containing the written color
  */
 export function writeColor(color: OscColor): Uint8Array {
-	const channel = (val: number) => clampInteger(Math.round(val), 0, 255)
-	return new Uint8Array([channel(color.r), channel(color.g), channel(color.b), channel(color.a * 255)])
+	const { r, g, b, a } = toColor(color)
+	const channel = (val: number) => clampInteger(Math.round(val), 0, 255, 'A colour channel')
+	return new Uint8Array([channel(r), channel(g), channel(b), channel(a * 255)])
 }
 
 /**
@@ -634,8 +689,8 @@ export function writeTimeTag(timeTag: OscTimeTag): Uint8Array {
 	const dv = new DataView(arr.buffer)
 
 	// Both halves are unsigned
-	dv.setUint32(0, clampInteger(raw[0], 0, 0xffffffff), false)
-	dv.setUint32(4, clampInteger(raw[1], 0, 0xffffffff), false)
+	dv.setUint32(0, clampInteger(raw[0], 0, 0xffffffff, 'A time tag'), false)
+	dv.setUint32(4, clampInteger(raw[1], 0, 0xffffffff, 'A time tag'), false)
 
 	return arr
 }
@@ -716,7 +771,7 @@ export interface ArgumentTypeSpec {
 
 // Unsupported, non-API.
 export const argumentTypes: Record<OscArgumentType, ArgumentTypeSpec> = {
-	i: { reader: readInt32, writer: (val: unknown) => writeInt32(toNumber(val, 'i')) },
+	i: { reader: readInt32, writer: (val: unknown) => writeInt32(toInt32(val)) },
 	h: { reader: readInt64, writer: writeInt64 },
 	f: { reader: readFloat32, writer: (val: unknown) => writeFloat32(toNumber(val, 'f')) },
 	s: { reader: readString, writer: (val: unknown) => writeString(toStringValue(val, 's')) },
@@ -728,7 +783,7 @@ export const argumentTypes: Record<OscArgumentType, ArgumentTypeSpec> = {
 	N: { reader: readNull },
 	I: { reader: readImpulse },
 	d: { reader: readFloat64, writer: (val: unknown) => writeFloat64(toNumber(val, 'd')) },
-	c: { reader: readChar32, writer: (val: unknown) => writeChar32(toStringValue(val, 'c')) },
+	c: { reader: readChar32, writer: writeChar32 },
 	r: { reader: readColor, writer: writeColor },
 	m: { reader: readMIDIBytes, writer: writeMIDIBytes },
 	// [] are special cased within read/writeArguments()

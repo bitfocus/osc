@@ -34,8 +34,11 @@ export interface OscColor {
 	a: number
 }
 
-/** Binary data that can be written as an OSC blob or MIDI message */
-export type OscBinaryInput = Uint8Array | ArrayBuffer | ArrayLike<number>
+/**
+ * Binary data that can be written as an OSC blob or MIDI message: a Uint8Array (or Buffer), an ArrayBuffer, another
+ * typed array or DataView (its bytes are written), or an array of numbers (each clamped to a byte)
+ */
+export type OscBinaryInput = ArrayBuffer | ArrayBufferView | readonly number[]
 
 /** The value of each type of OSC argument, as read */
 export interface OscArgumentValues {

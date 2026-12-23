@@ -155,11 +155,11 @@ Arguments are `{ type, value }` objects, where `type` is the OSC type tag. Recei
 | `h` | int64, as a `bigint` (when sending, a number or a numeric string works too) | `{ type: "h", value: 9007199254740993n }` |
 | `s` | string | `{ type: "s", value: "hello" }` |
 | `S` | symbol (an alternative string) | `{ type: "S", value: "name" }` |
-| `c` | a character | `{ type: "c", value: "a" }` |
-| `b` | blob, as a `Uint8Array` | `{ type: "b", value: new Uint8Array([1, 2, 3]) }` |
+| `c` | a character, as a string of one character | `{ type: "c", value: "a" }` |
+| `b` | blob, as a `Uint8Array` (when sending, a `Buffer`, `ArrayBuffer`, other typed array or array of numbers works too) | `{ type: "b", value: new Uint8Array([1, 2, 3]) }` |
 | `t` | time tag | `{ type: "t", value: createOscTimeTag() }` |
 | `r` | RGBA colour, with `r`, `g` and `b` from 0 to 255 and `a` from 0 to 1 | `{ type: "r", value: { r: 255, g: 128, b: 0, a: 1 } }` |
-| `m` | MIDI message: port id, status, data 1 and data 2 bytes | `{ type: "m", value: new Uint8Array([0, 144, 69, 101]) }` |
+| `m` | MIDI message: exactly 4 bytes, the port id, status, data 1 and data 2 | `{ type: "m", value: new Uint8Array([0, 144, 69, 101]) }` |
 | `T`, `F` | true, false | `{ type: "T" }` |
 | `N` | nil (read as `null`) | `{ type: "N" }` |
 | `I` | impulse (read as 1) | `{ type: "I" }` |
@@ -170,8 +170,11 @@ Values that don't fit their type are clamped to the nearest value that does, rat
 
 Values of the wrong type are converted where that is unambiguous, such as values from a config field, and otherwise the packet is invalid (and isn't sent):
 
-* A numeric type (`i`, `f` or `d`) takes a number, a `bigint`, or a numeric string, so `{ type: "i", value: "5" }` sends 5. Anything else, such as `"abc"` or a missing value, is invalid, rather than being sent as NaN or 0.
-* A string type (`s`, `S` or `c`) takes a string, or a number, `bigint` or boolean, which is converted, so `{ type: "s", value: 5 }` sends `"5"`. Anything else, such as `undefined`, is invalid, rather than being sent as `"undefined"`. A string can't contain a null character.
+* A numeric type (`i`, `f` or `d`) takes a number, a `bigint`, or a numeric string, so `{ type: "i", value: "5" }` sends 5. Anything else, such as `"abc"` or a missing value, is invalid, rather than being sent as NaN or 0. An integer type (`i` or `h`) can't be NaN either.
+* A string type (`s` or `S`) takes a string, or a number, `bigint` or boolean, which is converted, so `{ type: "s", value: 5 }` sends `"5"`. Anything else, such as `undefined`, is invalid, rather than being sent as `"undefined"`. A string can't contain a null character.
+* A character (`c`) must be a string of exactly one character (which may be an emoji, sent as its code point), rather than being truncated to its first character.
+* A blob (`b`) or MIDI message (`m`) must be binary data or an array of numbers; a string, or a `Buffer` that went through JSON (`{ type: "Buffer", data: [...] }`), is invalid. A MIDI message must be exactly 4 bytes.
+* A colour (`r`) must have `r`, `g`, `b` and `a` numbers.
 * A time tag (`t`) must have a `raw` array or a `native` number.
 
 Note that `JSON.stringify` can't serialise a `bigint`, so a received packet with an `h` argument can't be logged with it as it is.
@@ -368,7 +371,7 @@ Bugs inherited from `osc` are fixed. Code that relied on them may notice:
 * Values that don't fit their type are clamped rather than wrapping, eg an int32 of 2^31 is sent as 2^31 - 1, not -2^31.
 * A malformed packet received emits a `decodeError` event, where it emitted `error`, which crashed the process if nothing listened for it. Likewise a TCP framing error, such as an oversized packet. To keep logging them, listen for `decodeError`.
 * Sending an invalid packet emits an `error` event and sends nothing, where it emitted the error and then threw.
-* Argument values of the wrong type are invalid where they were sent as something else: `{ type: "f", value: "abc" }` was sent as NaN, `{ type: "i" }` as 0, and `{ type: "s" }` as `"undefined"` (see [Arguments](#arguments)). Numeric strings and numbers given for strings are still converted.
+* Argument values of the wrong type are invalid where they were sent as something else: `{ type: "f", value: "abc" }` was sent as NaN, `{ type: "i" }` and `{ type: "i", value: NaN }` as 0, `{ type: "s" }` as `"undefined"`, `{ type: "c", value: "ab" }` as `"a"`, a blob of `"abc"` as three zero bytes, a colour missing a channel with that channel as 0, and a 3-byte MIDI message padded with a 0 (see [Arguments](#arguments)). Numeric strings and numbers given for `s` and `S` are still converted.
 * Sending on a TCP port before `open()` emits an `error` event, as for UDP, where it did nothing.
 * `ready` is emitted after `open`, as documented, where your own `open` listeners heard it after `ready`. A port given a `socket` emits `open` and `ready` once the constructor has returned, so they can be listened for, where a UDP port emitted them inside the constructor, and a TCP port never emitted `ready` for a connected socket.
 * Reopening an `OscTcpPort` discards any partly received packet from the old connection, which was read as the start of the first packet on the new one, delivering a stale message.

@@ -183,9 +183,9 @@ describe('Numbers', () => {
 		expect(toArray(osc.writeInt32(Infinity))).toEqual([127, 255, 255, 255])
 	})
 
-	test('writeInt32 truncates fractions, and writes NaN as 0', () => {
+	test('writeInt32 truncates fractions, and throws for NaN', () => {
 		expect(toArray(osc.writeInt32(-1.9))).toEqual([255, 255, 255, 255])
-		expect(toArray(osc.writeInt32(NaN))).toEqual([0, 0, 0, 0])
+		expect(() => osc.writeInt32(NaN)).toThrow("An int32 ('i') value can't be NaN")
 	})
 
 	test('readFloat64', () => {
@@ -221,9 +221,9 @@ describe('Numbers', () => {
 			expect(toArray(osc.writeInt64(-2))).toEqual([255, 255, 255, 255, 255, 255, 255, 254])
 		})
 
-		test('writeInt64 of a number truncates fractions, writes NaN as 0, and clamps infinities', () => {
+		test('writeInt64 of a number truncates fractions, throws for NaN, and clamps infinities', () => {
 			expect(osc.readInt64(dv(osc.writeInt64(-1.5)), { idx: 0 })).toBe(-1n)
-			expect(osc.readInt64(dv(osc.writeInt64(NaN)), { idx: 0 })).toBe(0n)
+			expect(() => osc.writeInt64(NaN)).toThrow("An int64 ('h') value can't be NaN")
 			expect(osc.readInt64(dv(osc.writeInt64(Infinity)), { idx: 0 })).toBe(2n ** 63n - 1n)
 			expect(osc.readInt64(dv(osc.writeInt64(-Infinity)), { idx: 0 })).toBe(-(2n ** 63n))
 		})
@@ -263,13 +263,20 @@ describe('Characters', () => {
 		expect(offsetState.idx).toBe(4)
 	})
 
-	test('writeChar32 writes the first character code', () => {
-		expect(toArray(osc.writeChar32('zebra'))).toEqual([0, 0, 0, 122])
-		expect(toArray(osc.writeChar32('é'))).toEqual([0, 0, 0, 233])
+	test('readChar32 reads a code point, and a value that is not one as the replacement character', () => {
+		expect(osc.readChar32(dv([0, 1, 0xf6, 0]), { idx: 0 })).toBe('😀')
+		expect(osc.readChar32(dv([0xff, 0xff, 0xff, 0xff]), { idx: 0 })).toBe('\ufffd')
 	})
 
-	test('writeChar32 of an empty string writes 0', () => {
-		expect(toArray(osc.writeChar32(''))).toEqual([0, 0, 0, 0])
+	test('writeChar32 writes the code point of a character', () => {
+		expect(toArray(osc.writeChar32('z'))).toEqual([0, 0, 0, 122])
+		expect(toArray(osc.writeChar32('é'))).toEqual([0, 0, 0, 233])
+		expect(toArray(osc.writeChar32('😀'))).toEqual([0, 1, 0xf6, 0])
+	})
+
+	test('writeChar32 throws for anything but exactly one character', () => {
+		expect(() => osc.writeChar32('')).toThrow("A 'c' value must be a string of exactly one character")
+		expect(() => osc.writeChar32('zebra')).toThrow("A 'c' value must be a string of exactly one character")
 	})
 
 	test('writeChar32 into a DataView at an offset', () => {
@@ -328,6 +335,11 @@ describe('Blobs', () => {
 	test('writeBlob clamps numbers in an array to bytes', () => {
 		expect(toArray(osc.writeBlob([300, -1, 1.5]))).toEqual([0, 0, 0, 3, 255, 0, 1, 0])
 	})
+	test('writeBlob throws for something that is not binary data', () => {
+		for (const value of [{}, 'abc', null, { type: 'Buffer', data: [1, 2] }]) {
+			expect(() => untypedOsc.writeBlob(value)).toThrow("A blob ('b') value must be")
+		}
+	})
 })
 
 describe('MIDI', () => {
@@ -344,9 +356,13 @@ describe('MIDI', () => {
 		expect(toArray(osc.writeMIDIBytes(new Uint8Array([1, 144, 69, 101])))).toEqual([1, 144, 69, 101])
 	})
 
-	test('writeMIDIBytes zero-pads short input and rejects long input', () => {
-		expect(toArray(osc.writeMIDIBytes([1, 2]))).toEqual([1, 2, 0, 0])
-		expect(() => osc.writeMIDIBytes([1, 2, 3, 4, 5])).toThrow(RangeError)
+	test('writeMIDIBytes throws for anything but 4 bytes', () => {
+		expect(() => osc.writeMIDIBytes([1, 2])).toThrow("A MIDI ('m') value must be exactly 4 bytes")
+		expect(() => osc.writeMIDIBytes([1, 2, 3, 4, 5])).toThrow("A MIDI ('m') value must be exactly 4 bytes")
+	})
+	test('writeMIDIBytes copies its input', () => {
+		const input = new Uint8Array([1, 144, 69, 101])
+		expect(osc.writeMIDIBytes(input)).not.toBe(input)
 	})
 	test('writeMIDIBytes clamps numbers to bytes', () => {
 		expect(toArray(osc.writeMIDIBytes([256, -1, 144.7, 69]))).toEqual([255, 0, 144, 69])
@@ -368,7 +384,12 @@ describe('Colours', () => {
 	})
 	test('writeColor rounds, and clamps out of range channels and alpha', () => {
 		expect(toArray(osc.writeColor({ r: 300, g: -1, b: 127.6, a: 2 }))).toEqual([255, 0, 128, 255])
-		expect(toArray(osc.writeColor({ r: NaN, g: 0, b: 0, a: -0.5 }))).toEqual([0, 0, 0, 0])
+		expect(toArray(osc.writeColor({ r: 0, g: 0, b: 0, a: -0.5 }))).toEqual([0, 0, 0, 0])
+	})
+	test('writeColor throws for a missing or NaN channel', () => {
+		expect(() => osc.writeColor({ r: NaN, g: 0, b: 0, a: 1 })).toThrow("An 'r' value must be an object")
+		expect(() => untypedOsc.writeColor({ r: 1, g: 2, b: 3 })).toThrow("An 'r' value must be an object")
+		expect(() => untypedOsc.writeColor(null)).toThrow("An 'r' value must be an object")
 	})
 })
 

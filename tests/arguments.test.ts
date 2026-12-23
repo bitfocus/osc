@@ -220,6 +220,12 @@ describe('Argument values', () => {
 		expect(write('f', NaN)).toEqual([...oscString(',f').slice(4), 0x7f, 0xc0, 0, 0])
 	})
 
+	test("'i' and 'h' throw for NaN, which has no integer value", () => {
+		expect(() => write('i', NaN)).toThrow("An int32 ('i') value can't be NaN")
+		expect(() => write('h', NaN)).toThrow("An int64 ('h') value can't be NaN")
+		expect(() => write('h', 'NaN')).toThrow("An int64 ('h') value must be")
+	})
+
 	test.each([
 		{ type: 'i', value: undefined },
 		{ type: 'i', value: 'abc' },
@@ -232,7 +238,7 @@ describe('Argument values', () => {
 		expect(() => write(type, value)).toThrow(`An '${type}' value must be a number or a numeric string. Value was: `)
 	})
 
-	test.each(['s', 'S', 'c'])("'%s' converts numbers, bigints and booleans, as osc did", (type) => {
+	test.each(['s', 'S'])("'%s' converts numbers, bigints and booleans, as osc did", (type) => {
 		expect(write(type, 123)).toEqual(write(type, '123'))
 		expect(write(type, 7n)).toEqual(write(type, '7'))
 		expect(write(type, true)).toEqual(write(type, 'true'))
@@ -241,10 +247,67 @@ describe('Argument values', () => {
 	test.each([
 		{ type: 's', value: undefined },
 		{ type: 'S', value: null },
-		{ type: 'c', value: {} },
+		{ type: 'S', value: {} },
 		{ type: 's', value: Symbol('x') },
 	])("'$type' throws for $value", ({ type, value }) => {
 		expect(() => write(type, value)).toThrow(`An '${type}' value must be a string (or a number or boolean`)
+	})
+
+	test("'c' writes a single character as its code point", () => {
+		expect(write('c', 'a')).toEqual([0, 0, 0, 97])
+		expect(write('c', 'é')).toEqual([0, 0, 0, 0xe9])
+		// An emoji is one character, but two UTF-16 code units
+		expect(write('c', '😀')).toEqual([0, 1, 0xf6, 0])
+		const encoded = osc.writeOscMessage({ address: '/a', args: [{ type: 'c', value: '😀' }] })
+		expect(osc.readOscMessage(encoded).args).toEqual([{ type: 'c', value: '😀' }])
+	})
+
+	test.each([
+		{ name: 'more than one character', value: 'ab' },
+		{ name: 'an empty string', value: '' },
+		{ name: 'a number', value: 65 },
+		{ name: 'a boolean', value: true },
+		{ name: 'undefined', value: undefined },
+		{ name: 'an object', value: {} },
+	])("'c' throws for $name", ({ value }) => {
+		expect(() => write('c', value)).toThrow("A 'c' value must be a string of exactly one character. Value was: ")
+	})
+
+	test.each([
+		{ name: 'a plain object', value: {} },
+		{ name: 'a Buffer that went through JSON', value: JSON.parse(JSON.stringify(Buffer.from([1, 2]))) },
+		{ name: 'a string', value: 'abc' },
+		{ name: 'null', value: null },
+		{ name: 'undefined', value: undefined },
+		{ name: 'an array of strings', value: ['a'] },
+		{ name: 'an array containing NaN', value: [1, NaN] },
+	])("'b' throws for $name", ({ value }) => {
+		expect(() => write('b', value)).toThrow("A blob ('b') value must be a Uint8Array (or Buffer), an ArrayBuffer")
+	})
+
+	test("'b' writes the bytes of any typed array", () => {
+		expect(write('b', new Uint16Array([0x0102]))).toEqual(write('b', new Uint8Array(new Uint16Array([0x0102]).buffer)))
+	})
+
+	test.each([
+		{ name: 'null', value: null },
+		{ name: 'a string', value: '#ff0000' },
+		{ name: 'a colour missing a channel', value: { r: 255, g: 0, b: 0 } },
+		{ name: 'a colour with a string channel', value: { r: '255', g: 0, b: 0, a: 1 } },
+		{ name: 'a colour with a NaN channel', value: { r: NaN, g: 0, b: 0, a: 1 } },
+	])("'r' throws for $name", ({ value }) => {
+		expect(() => write('r', value)).toThrow("An 'r' value must be an object with r, g and b numbers")
+	})
+
+	test.each([
+		{ name: 'too few bytes', value: [1, 144, 69] },
+		{ name: 'too many bytes', value: new Uint8Array(5) },
+	])("'m' throws for $name", ({ value }) => {
+		expect(() => write('m', value)).toThrow("A MIDI ('m') value must be exactly 4 bytes")
+	})
+
+	test("'m' throws for something that isn't binary data", () => {
+		expect(() => write('m', null)).toThrow("A MIDI ('m') value must be a Uint8Array (or Buffer)")
 	})
 
 	test("'t' throws for something that isn't a time tag", () => {
