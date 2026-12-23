@@ -149,10 +149,8 @@ export interface OscOptions {
 	 */
 	strictTypes?: boolean
 	/**
-	 * Accept message addresses that don't start with '/', when reading and writing. Some devices send them, such as the
-	 * Behringer X32, whose replies to /node have the address 'node', as do the aliases set up by its /batchsubscribe.
-	 * Without this, such packets are malformed. Any non-empty string not starting with '#' is then accepted. Defaults to
-	 * false.
+	 * Accept message addresses that don't start with '/', as OSC requires, when reading and writing, for devices that
+	 * don't follow this. Any non-empty string not starting with '#' is then accepted. Defaults to false.
 	 */
 	lenientAddresses?: boolean
 }

@@ -236,7 +236,7 @@ describe('Messages', () => {
 	})
 
 	describe('lenientAddresses', () => {
-		// The X32's reply to /node
+		// A message whose address has no leading /
 		const node = [...oscString('node'), ...oscString(',s'), ...oscString('ch/01/mix/fader 0.75')]
 		const nodeMessage: OscMessage = { address: 'node', args: [{ type: 's', value: 'ch/01/mix/fader 0.75' }] }
 		const lenient = { lenientAddresses: true }

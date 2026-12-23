@@ -178,7 +178,7 @@ Note that `JSON.stringify` can't serialise a `bigint`, so a received packet with
 
 ### Addresses
 
-A message's address must start with `/`, as OSC requires. Some devices break this rule: the Behringer X32 replies to `/node` with the address `node`, and the aliases set up by its `/batchsubscribe` look the same. Such packets are malformed, and are dropped (with a `decodeError`), unless you set the `lenientAddresses` option, which accepts any address that isn't empty and doesn't start with `#` (which marks a bundle), when receiving and when sending.
+A message's address must start with `/`, as OSC requires, and packets received with any other address are malformed, and dropped (with a `decodeError`). For devices that don't follow this, the `lenientAddresses` option accepts any address that isn't empty and doesn't start with `#` (which marks a bundle), when receiving and when sending.
 
 ### Time tags
 
