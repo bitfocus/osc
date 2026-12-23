@@ -60,7 +60,7 @@ Ports
 | --- | --- |
 | `open()` | Opens the port: binds the UDP socket, or connects to the TCP server. `OscTcpPort` also takes `open(address?, port?)`, to connect somewhere other than its options say |
 | `send(packet, address?, port?)` | Sends a message or bundle. For UDP, to the given address and port, or else the `remoteAddress` and `remotePort` options. For TCP, `send(packet)`, to the connected peer. In TypeScript, packets and these arguments are type-checked, so eg `{ type: "f", value: "abc" }` is a compile error |
-| `close()` | Closes the port. A closed port can be opened again, by calling `open()` |
+| `close()` | Closes the port. For TCP, anything already sent is flushed, and then the connection is closed in both directions, without waiting for the other end to close its side. A closed port can be opened again, by calling `open()` |
 
 These properties, which are read-only:
 
@@ -373,6 +373,7 @@ Bugs inherited from `osc` are fixed. Code that relied on them may notice:
 * Sending an invalid packet emits an `error` event and sends nothing, where it emitted the error and then threw.
 * Argument values of the wrong type are invalid where they were sent as something else: `{ type: "f", value: "abc" }` was sent as NaN, `{ type: "i" }` and `{ type: "i", value: NaN }` as 0, `{ type: "s" }` as `"undefined"`, `{ type: "c", value: "ab" }` as `"a"`, a blob of `"abc"` as three zero bytes, a colour missing a channel with that channel as 0, and a 3-byte MIDI message padded with a 0 (see [Arguments](#arguments)). Numeric strings and numbers given for `s` and `S` are still converted.
 * A UDP port given a `socket` passes on the socket's errors, which had no listener, so crashed the process.
+* `OscTcpPort.close()` closes the connection fully once what was sent has been flushed, where it only ended its own side, leaving the connection open (and still receiving) until the other end closed it.
 * An untyped integer argument is sent as an int32 (`i`), as most devices expect, where it was sent as a float (`f`), so `args: [5]` sends `i 5`, not `f 5.0`. Type it as `{ type: "f", value: 5 }` to send a float.
 * Sending on a TCP port before `open()` emits an `error` event, as for UDP, where it did nothing.
 * `ready` is emitted after `open`, as documented, where your own `open` listeners heard it after `ready`. A port given a `socket` emits `open` and `ready` once the constructor has returned, so they can be listened for, where a UDP port emitted them inside the constructor, and a TCP port never emitted `ready` for a connected socket.

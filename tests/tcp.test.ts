@@ -38,15 +38,17 @@ async function connectClient(port: number, options: OscTcpPortOptions = {}): Pro
 	return client
 }
 
-type FakeSocket = net.Socket & { write: Mock; end: Mock; connect: Mock }
+type FakeSocket = net.Socket & { write: Mock; end: Mock; destroy: Mock; connect: Mock }
 
 /** A stand-in for a net.Socket */
 function fakeSocket(): FakeSocket {
 	return Object.assign(new EventEmitter(), {
 		write: vi.fn(),
 		end: vi.fn(),
+		destroy: vi.fn(),
 		connect: vi.fn(),
 		writable: true,
+		destroyed: false,
 	}) as unknown as FakeSocket
 }
 
@@ -175,6 +177,23 @@ describe('OscTcpPort', () => {
 		const closed = nextEvent(serverPort, 'close')
 		client.close()
 		expect(await closed).toEqual([false])
+	})
+
+	test('close closes the connection fully, even if the other end never closes its side', async () => {
+		// A server that leaves its side of a connection open when the client ends its side
+		const sockets: net.Socket[] = []
+		const server = net.createServer({ allowHalfOpen: true }, (socket) => sockets.push(socket))
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+		cleanup.push(async () => {
+			for (const s of sockets) s.destroy()
+			await new Promise((resolve) => server.close(resolve))
+		})
+
+		const client = await connectClient((server.address() as AddressInfo).port)
+		const closed = nextEvent(client, 'close')
+		client.close()
+		await closed
+		expect(client.socket!.destroyed).toBe(true)
 	})
 
 	test('reconnecting with open emits each event once', async () => {
@@ -378,10 +397,20 @@ describe('OscTcpPort', () => {
 			expect(onError).toHaveBeenCalledWith(err)
 		})
 
-		test('close ends the socket', () => {
+		test('close ends the socket, and destroys it once what was sent has been flushed', () => {
 			const socket = fakeSocket()
 			new osc.OscTcpPort({ socket }).close()
 			expect(socket.end).toHaveBeenCalledTimes(1)
+			expect(socket.destroy).not.toHaveBeenCalled()
+			socket.end.mock.calls[0][0]()
+			expect(socket.destroy).toHaveBeenCalledTimes(1)
+		})
+
+		test('close does nothing to a socket that is already destroyed', () => {
+			const socket = fakeSocket()
+			;(socket as { destroyed: boolean }).destroyed = true
+			new osc.OscTcpPort({ socket }).close()
+			expect(socket.end).not.toHaveBeenCalled()
 		})
 	})
 

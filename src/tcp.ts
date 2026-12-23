@@ -122,9 +122,15 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 		}
 	}
 
+	/**
+	 * Closes the connection: anything already sent is flushed, and then the socket is destroyed, so that the connection
+	 * is closed in both directions, without waiting for the other end to close its side. No more data is received.
+	 * The port can be opened again.
+	 */
 	close(): void {
-		if (this.#socket) {
-			this.#socket.end()
+		const socket = this.#socket
+		if (socket && !socket.destroyed) {
+			socket.end(() => socket.destroy())
 		}
 	}
 }
