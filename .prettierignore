@@ -3,3 +3,4 @@ coverage
 yarn.lock
 .yarn
 README.md
+CHANGELOG.md
