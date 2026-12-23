@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0](https://github.com/bitfocus/osc/compare/v0.1.1...v0.2.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* malformed received packets emit decodeError, not error. Invalid argument values, and unterminated strings when reading, now throw.
+
+### Features
+
+* type the address and port arguments of send for each transport ([0cdb5df](https://github.com/bitfocus/osc/commit/0cdb5df255dbdab90c453d4b59b5c7d9c2a4dd82))
+
+
+### Bug Fixes
+
+* harden ports and codec against bad data and misuse ([f0118f2](https://github.com/bitfocus/osc/commit/f0118f2a139538326626e175921e6d512c6af535))
+
 ## [0.1.1](https://github.com/bitfocus/osc/compare/v0.1.0...v0.1.1) (2026-12-23)
 
 
