@@ -104,7 +104,7 @@ Both take an `options` object. All the options are optional, and the port keeps 
 | `broadcast` | Allow sending to broadcast addresses. Broadcast is IPv4 only, so this needs a udp4 socket | `false` |
 | `multicastTTL` | The time to live (number of hops) of multicast packets | |
 | `multicastMembership` | The multicast groups to join: an address, or an array of addresses or `{ address, interface }` objects | |
-| `socket` | An existing `dgram.Socket` to use, which you configure and bind; give `type` too if it is a udp6 socket. The port can send as soon as it is constructed, and emits `open` and `ready` once the constructor has returned | |
+| `socket` | An existing `dgram.Socket` to use, which you configure and bind; give `type` too if it is a udp6 socket. The port can send as soon as it is constructed, emits `open` and `ready` once the constructor has returned, and passes on the socket's `message`, `error` and `close` events | |
 | `strictTypes` | Require every argument sent to be typed, rather than inferring the types of plain values (see [Arguments](#arguments)) | `false` |
 | `lenientAddresses` | Accept addresses that don't start with `/`, both received and sent (see [Addresses](#addresses)) | `false` |
 
@@ -372,6 +372,7 @@ Bugs inherited from `osc` are fixed. Code that relied on them may notice:
 * A malformed packet received emits a `decodeError` event, where it emitted `error`, which crashed the process if nothing listened for it. Likewise a TCP framing error, such as an oversized packet. To keep logging them, listen for `decodeError`.
 * Sending an invalid packet emits an `error` event and sends nothing, where it emitted the error and then threw.
 * Argument values of the wrong type are invalid where they were sent as something else: `{ type: "f", value: "abc" }` was sent as NaN, `{ type: "i" }` and `{ type: "i", value: NaN }` as 0, `{ type: "s" }` as `"undefined"`, `{ type: "c", value: "ab" }` as `"a"`, a blob of `"abc"` as three zero bytes, a colour missing a channel with that channel as 0, and a 3-byte MIDI message padded with a 0 (see [Arguments](#arguments)). Numeric strings and numbers given for `s` and `S` are still converted.
+* A UDP port given a `socket` passes on the socket's errors, which had no listener, so crashed the process.
 * An untyped integer argument is sent as an int32 (`i`), as most devices expect, where it was sent as a float (`f`), so `args: [5]` sends `i 5`, not `f 5.0`. Type it as `{ type: "f", value: 5 }` to send a float.
 * Sending on a TCP port before `open()` emits an `error` event, as for UDP, where it did nothing.
 * `ready` is emitted after `open`, as documented, where your own `open` listeners heard it after `ready`. A port given a `socket` emits `open` and `ready` once the constructor has returned, so they can be listened for, where a UDP port emitted them inside the constructor, and a TCP port never emitted `ready` for a connected socket.

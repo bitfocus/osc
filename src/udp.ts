@@ -39,7 +39,7 @@ export interface OscUdpPortOptions extends OscPortOptions {
 	multicastMembership?: string | Array<string | { address: string; interface?: string }>
 	/**
 	 * An existing socket to use, instead of creating one. It is your job to configure and bind it; the port is opened
-	 * immediately.
+	 * immediately, and passes on the socket's messages and errors.
 	 */
 	socket?: dgram.Socket
 }
@@ -69,6 +69,7 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 
 		const socket = (this.#socket = this.options.socket)
 		if (socket) {
+			socket.on('error', (error) => this.emit('error', error))
 			this.listen(socket)
 
 			// Once the constructor has returned, so that the listeners added to the new port hear them

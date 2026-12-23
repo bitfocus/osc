@@ -338,6 +338,18 @@ describe('OscUdpPort', () => {
 			expect(onError).toHaveBeenCalledWith(err)
 		})
 
+		test('emits the errors of the socket, rather than leaving them unhandled', () => {
+			const socket = fakeSocket()
+			const port = new osc.OscUdpPort({ socket })
+			const onError = vi.fn()
+			port.on('error', onError)
+			const err = new Error('socket failed')
+			socket.emit('error', err)
+			expect(onError).toHaveBeenCalledWith(err)
+			// Still open
+			expect(port.socket).toBe(socket)
+		})
+
 		test('close closes the socket', () => {
 			const socket = fakeSocket()
 			new osc.OscUdpPort({ socket }).close()
