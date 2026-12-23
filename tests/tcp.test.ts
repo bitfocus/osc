@@ -149,6 +149,45 @@ describe('OscTcpPort', () => {
 		expect((await received)[0]).toEqual(receivedMessage)
 	})
 
+	test("with framing 'none', splits packets that arrive back to back in one chunk", async () => {
+		const { server, port } = await startServer({ framing: 'none' })
+		const connection = nextEvent(server, 'oscConnection')
+		const client = await connectClient(port)
+		const [serverPort] = await connection
+
+		const first = osc.writeOscPacket({ address: '/a', args: [1, 'x'] })
+		// A message with no type tag string, as older implementations send
+		const second = Uint8Array.from([...Buffer.from('/b'), 0, 0])
+		const bundle = osc.writeOscPacket({ timeTag: { raw: [0, 1] }, packets: [{ address: '/c', args: [] }] })
+
+		const raws: number[][] = []
+		serverPort.on('raw', (data: Uint8Array) => raws.push(toArray(data)))
+		const addresses: string[] = []
+		const done = new Promise<void>((resolve) => {
+			serverPort.on('message', (msg: OscMessage) => {
+				addresses.push(msg.address)
+				if (addresses.length === 3) resolve()
+			})
+		})
+		client.socket!.write(Buffer.concat([first, second, bundle]))
+		await done
+
+		expect(addresses).toEqual(['/a', '/b', '/c'])
+		expect(raws).toEqual([toArray(first), toArray(second), toArray(bundle)])
+	})
+
+	test("with framing 'none', data that can't be decoded after a good packet emits decodeError", () => {
+		const socket = fakeSocket()
+		const port = new osc.OscTcpPort({ socket, framing: 'none' })
+		const onMessage = vi.fn()
+		const onDecodeError = vi.fn()
+		port.on('message', onMessage)
+		port.on('decodeError', onDecodeError)
+		socket.emit('data', Buffer.concat([osc.writeOscPacket(message), Buffer.from([1, 2, 3, 4])]))
+		expect(onMessage).toHaveBeenCalledWith(receivedMessage, undefined, undefined)
+		expect(onDecodeError).toHaveBeenCalledTimes(1)
+	})
+
 	test("with framing 'size-count' on both ends, sends and receives packets prefixed with their size", async () => {
 		const { server, port } = await startServer({ framing: 'size-count' })
 		const connection = nextEvent(server, 'oscConnection')

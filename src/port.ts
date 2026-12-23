@@ -8,7 +8,7 @@
  */
 
 import { EventEmitter } from 'node:events'
-import { byteArray, readOscPacket, writeOscPacket, type ByteSource } from './osc.js'
+import { byteArray, readOscPacket, readOscPacketWithLength, writeOscPacket, type ByteSource } from './osc.js'
 import * as sizeCount from './size-count.js'
 import * as slip from './slip.js'
 import type { OscBundle, OscMessage, OscOptions, OscPacket, OscPacketInput, OscReadTimeTag } from './types.js'
@@ -186,6 +186,39 @@ export class OscPort<TInfo = unknown> extends EventEmitter<OscPortEvents<TInfo>>
 			return
 		}
 
+		this.emitPacket(packet, packetInfo)
+	}
+
+	/**
+	 * Decodes data holding any number of packets back to back, as an unframed stream may deliver them, emitting the events
+	 * for each as decodePacket() does. A bundle has no size of its own, so it takes up the rest of the data. If a packet
+	 * can't be decoded, decodeError is emitted, and the rest of the data is dropped.
+	 */
+	protected decodePackets(data: ByteSource, packetInfo?: TInfo): void {
+		const bytes = byteArray(data)
+		let offset = 0
+
+		while (offset < bytes.byteLength) {
+			const rest = bytes.subarray(offset)
+
+			let packet: OscPacket
+			let byteLength: number
+			try {
+				;({ packet, byteLength } = readOscPacketWithLength(rest, this.options))
+			} catch (err) {
+				this.emit('raw', rest, packetInfo)
+				this.emit('decodeError', err as Error, packetInfo)
+				return
+			}
+
+			this.emit('raw', rest.subarray(0, byteLength), packetInfo)
+			this.emitPacket(packet, packetInfo)
+			offset += byteLength
+		}
+	}
+
+	/** Emits the osc, and message or bundle, events for a packet that has been decoded */
+	private emitPacket(packet: OscPacket, packetInfo: TInfo | undefined): void {
 		// An exception thrown by a listener is a bug in the application, not bad data, so it is an error
 		try {
 			this.emit('osc', packet, packetInfo)
@@ -200,9 +233,10 @@ export class OscPort<TInfo = unknown> extends EventEmitter<OscPortEvents<TInfo>>
  * How packets are delimited in a stream:
  * - 'slip': SLIP (RFC 1055) with an END byte at each end of each packet, as OSC 1.1 requires.
  * - 'size-count': each packet prefixed with its size as a big-endian int32, as OSC 1.0 recommended.
- * - 'none': no framing; packets are sent as they are, and each chunk of data received is read as a whole packet. This
- *   conforms to neither version of OSC, and only works while each packet arrives in a chunk of its own (small packets,
- *   sent far enough apart), but some devices expect it.
+ * - 'none': no framing; packets are sent as they are, and each chunk of data received is read as one or more whole
+ *   packets, back to back. This conforms to neither version of OSC, and only works while no packet is split across
+ *   chunks (small packets), and a bundle comes last in its chunk (as a bundle has no size, it takes up the rest of the
+ *   chunk), but some devices expect it.
  */
 export type OscStreamFraming = 'slip' | 'size-count' | 'none'
 
@@ -264,7 +298,7 @@ export class OscStreamPort<TInfo = unknown> extends OscPort<TInfo> {
 		if (this.decoder) {
 			this.decodeFramedData(data, packetInfo)
 		} else {
-			this.decodePacket(data, packetInfo)
+			this.decodePackets(data, packetInfo)
 		}
 	}
 
