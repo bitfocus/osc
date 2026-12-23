@@ -53,10 +53,19 @@ function fakeSocket(): FakeSocket {
 }
 
 describe('OscTcpPort', () => {
-	test('is an OscStreamPort, with defaults for its address and port', () => {
+	test('is an OscStreamPort, with a default address but no default port', () => {
 		const port = new osc.OscTcpPort({})
 		expect(port).toBeInstanceOf(osc.OscStreamPort)
-		expect(port.options).toEqual({ framing: 'slip', address: '127.0.0.1', port: 57121 })
+		expect(port.options).toEqual({ framing: 'slip', address: '127.0.0.1' })
+	})
+
+	test('opening without a port, given or in the options, emits an error', () => {
+		const port = new osc.OscTcpPort({})
+		const onError = vi.fn()
+		port.on('error', onError)
+		port.open()
+		expect(onError.mock.calls[0][0].message).toBe('No port to connect to. Pass one to open(), or set the port option.')
+		expect(port.socket).toBeUndefined()
 	})
 
 	test('keeps the given address and port, including port 0', () => {
@@ -64,7 +73,7 @@ describe('OscTcpPort', () => {
 	})
 
 	test('can be constructed without options, and copies the options it is given', () => {
-		expect(new osc.OscTcpPort().options).toEqual({ framing: 'slip', address: '127.0.0.1', port: 57121 })
+		expect(new osc.OscTcpPort().options).toEqual({ framing: 'slip', address: '127.0.0.1' })
 
 		const options = { port: 0 }
 		new osc.OscTcpPort(options)
@@ -357,7 +366,7 @@ describe('OscTcpPort', () => {
 
 		test('open listens to the socket only once', () => {
 			const socket = fakeSocket()
-			const port = new osc.OscTcpPort({ socket })
+			const port = new osc.OscTcpPort({ socket, port: 9000 })
 			port.open()
 			port.open()
 			for (const event of ['data', 'error', 'close', 'connect']) {

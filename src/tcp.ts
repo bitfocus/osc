@@ -14,7 +14,7 @@ import type { OscPacketInput } from './types.js'
 export interface OscTcpPortOptions extends OscStreamPortOptions {
 	/** The address to connect to. Defaults to 127.0.0.1. */
 	address?: string
-	/** The port to connect to. Defaults to 57121. */
+	/** The port to connect to, when open() isn't given one. With neither, opening fails. */
 	port?: number
 	/**
 	 * An existing socket to use, such as one accepted by a net.Server. The port listens to it immediately, and emits open
@@ -42,7 +42,6 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 		const o = this.options
 
 		o.address = o.address || '127.0.0.1'
-		o.port = o.port !== undefined ? o.port : 57121
 
 		const socket = (this.#socket = this.options.socket)
 		if (socket) {
@@ -62,17 +61,21 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 		const o = this.options
 		address = address || o.address
 		port = port !== undefined ? port : o.port
+		if (port === undefined) {
+			this.emit('error', new Error('No port to connect to. Pass one to open(), or set the port option.'))
+			return
+		}
 
 		// A new connection is a new stream, which mustn't be read as a continuation of a packet cut short on the old one
 		this.resetDecoder()
 
 		if (!this.#socket) {
 			this.#socket = net.connect({
-				port: port as number,
+				port: port,
 				host: address,
 			})
 		} else {
-			this.#socket.connect(port as number, address as string)
+			this.#socket.connect(port, address as string)
 		}
 
 		this.listen(this.#socket)

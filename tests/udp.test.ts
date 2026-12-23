@@ -22,7 +22,7 @@ afterEach(() => {
 
 /** Opens a UDP port on an ephemeral localhost port, resolving once it is ready */
 async function openUDPPort(options: OscUdpPortOptions = {}): Promise<OscUdpPort> {
-	const port = new osc.OscUdpPort({ localAddress: '127.0.0.1', localPort: 0, ...options })
+	const port = new osc.OscUdpPort({ localAddress: '127.0.0.1', remoteAddress: '127.0.0.1', ...options })
 	openPorts.push(port)
 	const ready = nextEvent(port, 'ready')
 	port.open()
@@ -52,16 +52,27 @@ function fakeSocket(): FakeSocket {
 }
 
 describe('OscUdpPort', () => {
-	test('has defaults for its addresses and ports', () => {
+	test('binds to any free port on all addresses by default, and has no default remote address or port', () => {
 		const port = new osc.OscUdpPort({})
 		expect(port).toBeInstanceOf(osc.OscPort)
-		expect(port.options).toEqual({
-			localAddress: '127.0.0.1',
-			localPort: 57121,
-			remoteAddress: '127.0.0.1',
-			remotePort: 57121,
-		})
+		expect(port.options).toEqual({ localAddress: '0.0.0.0', localPort: 0 })
 		expect(port.socket).toBeUndefined()
+
+		expect(new osc.OscUdpPort({ type: 'udp6' }).options).toEqual({ type: 'udp6', localAddress: '::', localPort: 0 })
+	})
+
+	test('sending without an address or port, given or in the options, emits an error', () => {
+		const socket = fakeSocket()
+		for (const options of [{}, { remoteAddress: '10.0.0.1' }, { remotePort: 9000 }]) {
+			const port = new osc.OscUdpPort({ socket, ...options })
+			const onError = vi.fn()
+			port.on('error', onError)
+			port.send(message)
+			expect(onError).toHaveBeenCalledWith(
+				expect.objectContaining({ message: expect.stringMatching(/^No address or port to send to/) })
+			)
+		}
+		expect(socket.send).not.toHaveBeenCalled()
 	})
 
 	test('keeps the given addresses and ports, including port 0', () => {
@@ -70,12 +81,7 @@ describe('OscUdpPort', () => {
 	})
 
 	test('can be constructed without options, and copies the options it is given', () => {
-		expect(new osc.OscUdpPort().options).toEqual({
-			localAddress: '127.0.0.1',
-			localPort: 57121,
-			remoteAddress: '127.0.0.1',
-			remotePort: 57121,
-		})
+		expect(new osc.OscUdpPort().options).toEqual({ localAddress: '0.0.0.0', localPort: 0 })
 
 		const options = { localPort: 0 }
 		const port = new osc.OscUdpPort(options)
@@ -319,7 +325,7 @@ describe('OscUdpPort', () => {
 		test('sendRaw uses the length of something without a byteLength', () => {
 			const socket = fakeSocket()
 			const port = new osc.OscUdpPort({ socket })
-			port.sendRaw([1, 2, 3])
+			port.sendRaw([1, 2, 3], '10.0.0.1', 9000)
 			expect(socket.send.mock.calls[0][2]).toBe(3)
 		})
 
@@ -329,7 +335,7 @@ describe('OscUdpPort', () => {
 			const onError = vi.fn()
 			port.on('error', onError)
 
-			port.sendRaw(new Uint8Array(4))
+			port.sendRaw(new Uint8Array(4), '10.0.0.1', 9000)
 			const callback = socket.send.mock.calls[0][5]
 			callback(null)
 			expect(onError).not.toHaveBeenCalled()
@@ -388,6 +394,7 @@ describe('OscUdpPort', () => {
 				await expect(sent).rejects.toBe(err)
 
 				await expect(port.sendAsync({ address: 'bad' })).rejects.toThrow('An OSC message must contain a valid address')
+				await expect(port.sendAsync(message)).rejects.toThrow('No address or port to send to')
 				port.close()
 				await expect(port.sendAsync(message, '10.0.0.1', 9000)).rejects.toThrow("Can't send packets on a closed port")
 
@@ -494,11 +501,11 @@ describe('OscUdpPort', () => {
 
 		test('a dual-stack udp6 socket sends to IPv4 addresses as IPv4-mapped addresses', () => {
 			const socket = fakeSocket()
-			const port = new osc.OscUdpPort({ socket, type: 'udp6' })
+			const port = new osc.OscUdpPort({ socket, type: 'udp6', remoteAddress: '127.0.0.1', remotePort: 9000 })
 			port.sendRaw(new Uint8Array(4), '192.0.2.1', 9000)
 			expect(socket.send.mock.calls[0][4]).toBe('::ffff:192.0.2.1')
 
-			// Including the default remote address
+			// Including the remote address option
 			port.sendRaw(new Uint8Array(4))
 			expect(socket.send.mock.calls[1][4]).toBe('::ffff:127.0.0.1')
 		})
@@ -516,12 +523,13 @@ describe('OscUdpPort', () => {
 			const ipv6OnlySocket = fakeSocket()
 			new osc.OscUdpPort({ socket: ipv6OnlySocket, type: 'udp6', ipv6Only: true }).sendRaw(
 				new Uint8Array(4),
-				'192.0.2.1'
+				'192.0.2.1',
+				9000
 			)
 			expect(ipv6OnlySocket.send.mock.calls[0][4]).toBe('192.0.2.1')
 
 			const udp4Socket = fakeSocket()
-			new osc.OscUdpPort({ socket: udp4Socket }).sendRaw(new Uint8Array(4), '192.0.2.1')
+			new osc.OscUdpPort({ socket: udp4Socket }).sendRaw(new Uint8Array(4), '192.0.2.1', 9000)
 			expect(udp4Socket.send.mock.calls[0][4]).toBe('192.0.2.1')
 		})
 

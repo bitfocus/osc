@@ -23,13 +23,17 @@ export interface OscUdpPortOptions extends OscPortOptions {
 	 * too (from IPv4-mapped addresses, such as '::ffff:192.0.2.1'), and sending to IPv4 addresses.
 	 */
 	ipv6Only?: boolean
-	/** The local address to bind to. Use '::' to listen on all IPv6 (and, dual-stack, IPv4) addresses. Defaults to 127.0.0.1. */
+	/**
+	 * The local address to bind to. Defaults to all addresses: '0.0.0.0' for a udp4 socket, or '::' for udp6 (which,
+	 * dual-stack, is all IPv4 addresses too). Binding to a loopback address such as '127.0.0.1' receives only from this
+	 * machine, and can send only to it.
+	 */
 	localAddress?: string
-	/** The local port to bind to (0 for any free port). Defaults to 57121. */
+	/** The local port to bind to. Defaults to 0, any free port; set it to receive packets sent to a known port. */
 	localPort?: number
-	/** The address to send to, when send() isn't given one. Defaults to 127.0.0.1. */
+	/** The address to send to, when send() isn't given one. With neither, sending fails. */
 	remoteAddress?: string
-	/** The port to send to, when send() isn't given one. Defaults to 57121. */
+	/** The port to send to, when send() isn't given one. With neither, sending fails. */
 	remotePort?: number
 	/** Whether to allow sending to broadcast addresses. Broadcast is IPv4 only, so needs a udp4 socket. */
 	broadcast?: boolean
@@ -61,11 +65,8 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 	constructor(options?: OscUdpPortOptions) {
 		super(options)
 
-		this.options.localAddress = this.options.localAddress || '127.0.0.1'
-		this.options.localPort = this.options.localPort !== undefined ? this.options.localPort : 57121
-
-		this.options.remoteAddress = this.options.remoteAddress || '127.0.0.1'
-		this.options.remotePort = this.options.remotePort !== undefined ? this.options.remotePort : 57121
+		this.options.localAddress = this.options.localAddress || (this.options.type === 'udp6' ? '::' : '0.0.0.0')
+		this.options.localPort = this.options.localPort !== undefined ? this.options.localPort : 0
 
 		const socket = (this.#socket = this.options.socket)
 		if (socket) {
@@ -179,9 +180,16 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 			return
 		}
 
-		// The constructor always sets a remote address
-		address = address || this.options.remoteAddress!
+		address = address || this.options.remoteAddress
 		port = port !== undefined ? port : this.options.remotePort
+		if (!address || port === undefined) {
+			callback(
+				new Error(
+					'No address or port to send to. Pass them to send(), or set the remoteAddress and remotePort options.'
+				)
+			)
+			return
+		}
 
 		const bytes = ArrayBuffer.isView(encoded) ? encoded : Uint8Array.from(encoded)
 

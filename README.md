@@ -23,7 +23,7 @@ Quick start
 ```javascript
 import { OscUdpPort } from "@companion-app/osc";
 
-const port = new OscUdpPort({ localAddress: "0.0.0.0", localPort: 57121 });
+const port = new OscUdpPort({ localPort: 57121 });
 
 port.on("message", (message, timeTag, info) => {
     // eg { address: "/volume", args: [{ type: "f", value: 0.5 }] }, from info.address:info.port
@@ -82,7 +82,7 @@ And these events:
 | `raw` | `data`, `info` | The bytes of each packet received, as a `Uint8Array` |
 | `data` | `data`, `info` | Each chunk of data the socket received, before it is decoded (and, for TCP, before the packets are reassembled from the framing) |
 | `close` | `hadError` | The port closed. For TCP, `hadError` says whether that was due to an error; for UDP it is `undefined` |
-| `error` | `error` | Something went wrong, such as a socket error, `send()` failing (an invalid packet, which isn't sent, or a port that isn't open), or an exception thrown by one of your `message`, `bundle` or `osc` listeners. Always an `Error`; socket errors have a `code`, such as `"EADDRINUSE"` |
+| `error` | `error` | Something went wrong, such as a socket error, `send()` failing (an invalid packet, which isn't sent, a port that isn't open, or for UDP no address to send to), or an exception thrown by one of your `message`, `bundle` or `osc` listeners. Always an `Error`; socket errors have a `code`, such as `"EADDRINUSE"` |
 | `decodeError` | `error`, `info` | Data was received that couldn't be decoded: a malformed packet, or for TCP a framing error such as an oversized packet. The data is dropped |
 
 For UDP, `info` is the sender's `dgram.RemoteInfo` (`address`, `port`, `family` and `size`). For TCP, it is `undefined`.
@@ -96,10 +96,10 @@ Both take an `options` object. All the options are optional, and the port keeps 
 
 | Option | Description | Default |
 | --- | --- | --- |
-| `localAddress` | The address to bind to. Use `"0.0.0.0"` for all IPv4 addresses, or `"::"` for all IPv6 addresses (and, dual-stack, all IPv4 addresses too) | `"127.0.0.1"` |
-| `localPort` | The port to bind to; 0 for any free port | 57121 |
-| `remoteAddress` | The address to send to, when `send()` isn't given one | `"127.0.0.1"` |
-| `remotePort` | The port to send to, when `send()` isn't given one | 57121 |
+| `localAddress` | The address to bind to. `"0.0.0.0"` is all IPv4 addresses, and `"::"` all IPv6 addresses (and, dual-stack, all IPv4 addresses too). A loopback address such as `"127.0.0.1"` receives only from this machine, and can't send to others (sending fails with `EINVAL`) | `"0.0.0.0"`, or `"::"` if `type` is `"udp6"` |
+| `localPort` | The port to bind to. Set it to receive packets sent to a known port | 0, any free port |
+| `remoteAddress` | The address to send to, when `send()` isn't given one. With neither, sending fails | |
+| `remotePort` | The port to send to, when `send()` isn't given one. With neither, sending fails | |
 | `type` | `"udp4"` (IPv4) or `"udp6"` (IPv6) | `"udp6"` if `localAddress` is an IPv6 address, otherwise `"udp4"` |
 | `ipv6Only` | For a udp6 socket, use only IPv6. Otherwise a udp6 socket on `"::"` also receives from IPv4 hosts (at IPv4-mapped addresses such as `"::ffff:192.0.2.1"`), and IPv4 addresses given to `send()` are mapped for you | `false` |
 | `broadcast` | Allow sending to broadcast addresses. Broadcast is IPv4 only, so this needs a udp4 socket | `false` |
@@ -114,7 +114,7 @@ Both take an `options` object. All the options are optional, and the port keeps 
 | Option | Description | Default |
 | --- | --- | --- |
 | `address` | The address to connect to | `"127.0.0.1"` |
-| `port` | The port to connect to | 57121 |
+| `port` | The port to connect to, when `open()` isn't given one. With neither, opening fails | |
 | `framing` | How packets are delimited in the stream, both sent and received: `"slip"`, SLIP (RFC 1055) with an END byte at each end of each packet, as OSC 1.1 requires; `"size-count"`, each packet prefixed with its size as a big-endian int32, as OSC 1.0 recommended; or `"none"`, no framing at all. `"none"` conforms to neither version of OSC: each chunk of data received is read as a whole packet, which only works while each packet arrives in a chunk of its own (small packets, sent far enough apart), but some devices expect it | `"slip"` |
 | `socket` | An existing `net.Socket` to use, such as one accepted by a `net.Server`, instead of connecting. The port listens to it straight away, and emits `open` once the constructor has returned; then `ready` too, if the socket is already connected, or else once it connects | |
 | `strictTypes` | Require every argument sent to be typed, rather than inferring the types of plain values (see [Arguments](#arguments)) | `false` |
@@ -373,6 +373,7 @@ Bugs inherited from `osc` are fixed. Code that relied on them may notice:
 * A malformed packet received emits a `decodeError` event, where it emitted `error`, which crashed the process if nothing listened for it. Likewise a TCP framing error, such as an oversized packet. To keep logging them, listen for `decodeError`.
 * Sending an invalid packet emits an `error` event and sends nothing, where it emitted the error and then threw.
 * Argument values of the wrong type are invalid where they were sent as something else: `{ type: "f", value: "abc" }` was sent as NaN, `{ type: "i" }` and `{ type: "i", value: NaN }` as 0, `{ type: "s" }` as `"undefined"`, `{ type: "c", value: "ab" }` as `"a"`, a blob of `"abc"` as three zero bytes, a colour missing a channel with that channel as 0, and a 3-byte MIDI message padded with a 0 (see [Arguments](#arguments)). Numeric strings and numbers given for `s` and `S` are still converted.
+* `OscUdpPort` binds to all addresses (`"0.0.0.0"`) and any free port by default, where it bound to `127.0.0.1:57121`, from which it couldn't send to other machines. It has no default remote address or port, where both defaulted to `127.0.0.1:57121`, so sending without them emits an `error`. `OscTcpPort` has no default port, where it was 57121. Set these options to keep the old behaviour.
 * A UDP port given a `socket` passes on the socket's errors, which had no listener, so crashed the process.
 * `OscTcpPort.close()` closes the connection fully once what was sent has been flushed, where it only ended its own side, leaving the connection open (and still receiving) until the other end closed it.
 * An untyped integer argument is sent as an int32 (`i`), as most devices expect, where it was sent as a float (`f`), so `args: [5]` sends `i 5`, not `f 5.0`. Type it as `{ type: "f", value: 5 }` to send a float.
