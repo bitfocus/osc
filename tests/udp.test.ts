@@ -488,12 +488,12 @@ describe('OscUdpPort', () => {
 				const onReady = vi.fn()
 				port.on('ready', onReady)
 				port.open()
-				expect(spy).toHaveBeenCalledWith({ type: 'udp6', ipv6Only: true })
+				expect(spy).toHaveBeenCalledWith({ type: 'udp6', ipv6Only: true, reuseAddr: undefined })
 				expect(socket.bind).toHaveBeenCalledWith(0, '::', expect.any(Function))
 				expect(onReady).toHaveBeenCalled()
 
-				new osc.OscUdpPort({ localPort: 0 }).open()
-				expect(spy).toHaveBeenLastCalledWith({ type: 'udp4', ipv6Only: undefined })
+				new osc.OscUdpPort({ localPort: 0, reuseAddr: true }).open()
+				expect(spy).toHaveBeenLastCalledWith({ type: 'udp4', ipv6Only: undefined, reuseAddr: true })
 			} finally {
 				spy.mockRestore()
 			}

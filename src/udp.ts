@@ -19,6 +19,11 @@ export interface OscUdpPortOptions extends OscPortOptions {
 	 */
 	type?: dgram.SocketType
 	/**
+	 * Let other sockets bind to the same address and port (SO_REUSEADDR), such as other programs listening for the same
+	 * multicast or broadcast packets. Defaults to false.
+	 */
+	reuseAddr?: boolean
+	/**
 	 * For a udp6 socket, use only IPv6. By default a udp6 socket bound to '::' is dual-stack, receiving IPv4 packets
 	 * too (from IPv4-mapped addresses, such as '::ffff:192.0.2.1'), and sending to IPv4 addresses.
 	 */
@@ -91,6 +96,7 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 		const socket = (this.#socket = dgram.createSocket({
 			type: this.socketType(),
 			ipv6Only: this.options.ipv6Only,
+			reuseAddr: this.options.reuseAddr,
 		}))
 
 		let bound = false

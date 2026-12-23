@@ -101,6 +101,7 @@ Both take an `options` object. All the options are optional, and the port keeps 
 | `remoteAddress` | The address to send to, when `send()` isn't given one. With neither, sending fails | |
 | `remotePort` | The port to send to, when `send()` isn't given one. With neither, sending fails | |
 | `type` | `"udp4"` (IPv4) or `"udp6"` (IPv6) | `"udp6"` if `localAddress` is an IPv6 address, otherwise `"udp4"` |
+| `reuseAddr` | Let other sockets bind to the same address and port (`SO_REUSEADDR`), such as other programs listening for the same multicast or broadcast packets | `false` |
 | `ipv6Only` | For a udp6 socket, use only IPv6. Otherwise a udp6 socket on `"::"` also receives from IPv4 hosts (at IPv4-mapped addresses such as `"::ffff:192.0.2.1"`), and IPv4 addresses given to `send()` are mapped for you | `false` |
 | `broadcast` | Allow sending to broadcast addresses. Broadcast is IPv4 only, so this needs a udp4 socket | `false` |
 | `multicastTTL` | The time to live (number of hops) of multicast packets | |
