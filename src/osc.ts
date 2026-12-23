@@ -58,19 +58,33 @@ function clampInteger(val: number, min: number, max: number): number {
 const INT64_MIN = -(2n ** 63n)
 const INT64_MAX = 2n ** 63n - 1n
 
-/** Converts a number or bigint to an int64 value, clamped to its range (with fractions truncated, and NaN as 0) */
-function toInt64(val: bigint | number): bigint {
-	let int: bigint
+/**
+ * Converts a number or bigint to an int64 value, clamped to its range (with fractions truncated, and NaN as 0).
+ * Numeric strings, such as values from a config field, are accepted too; integer strings are read exactly, even beyond
+ * the precision of a number. Anything else throws, rather than being written as some arbitrary value.
+ */
+function toInt64(val: unknown): bigint {
+	let num: number
 	if (typeof val === 'bigint') {
-		int = val
-	} else if (Number.isFinite(val)) {
-		int = BigInt(Math.trunc(val))
-	} else if (Number.isNaN(val)) {
-		int = 0n
+		return clampInt64(val)
+	} else if (typeof val === 'number') {
+		num = val
+	} else if (typeof val === 'string' && /^\s*[-+]?\d+\s*$/.test(val)) {
+		return clampInt64(BigInt(val.trim()))
+	} else if (typeof val === 'string' && val.trim() !== '' && !Number.isNaN(Number(val))) {
+		num = Number(val)
 	} else {
-		int = val > 0 ? INT64_MAX : INT64_MIN
+		throw new Error(
+			"An int64 ('h') value must be a bigint, a number or a numeric string. Value was: " + describeValue(val)
+		)
 	}
 
+	if (Number.isFinite(num)) return clampInt64(BigInt(Math.trunc(num)))
+	if (Number.isNaN(num)) return 0n
+	return num > 0 ? INT64_MAX : INT64_MIN
+}
+
+function clampInt64(int: bigint): bigint {
 	if (int < INT64_MIN) return INT64_MIN
 	if (int > INT64_MAX) return INT64_MAX
 	return int
@@ -219,6 +233,9 @@ export function readString(dv: DataView, offsetState: OffsetState): string {
  * @return a buffer containing the OSC-formatted string
  */
 export function writeString(str: string): Uint8Array {
+	// Other values, such as a number from a config field, are written as strings (as osc did), rather than failing
+	str = String(str)
+
 	// OSC 1.0: an OSC-string is "a sequence of non-null ASCII characters followed by a null". A null inside it would be
 	// read as its end, misreading everything after it.
 	if (str.includes('\u0000')) {
@@ -406,8 +423,8 @@ export function readChar32(dv: DataView, offsetState: OffsetState): string {
  * @param offset an offset into dv
  */
 export function writeChar32(str: string, dv?: DataView, offset?: number): Uint8Array {
-	// An empty string has no first character, and is written as 0.
-	const charCode = str.charCodeAt(0)
+	// An empty string has no first character, and is written as 0. Other values are converted to strings first.
+	const charCode = String(str).charCodeAt(0)
 	return writePrimitive(charCode, dv, 'setUint32', 4, offset)
 }
 

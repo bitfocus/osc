@@ -37,6 +37,12 @@ describe('Strings', () => {
 		expect(toArray(actual)).toEqual(toArray(stringToDataView(padded)))
 	})
 
+	test('writeString converts other values to strings, as osc did', () => {
+		expect(toArray(untypedOsc.writeString(123))).toEqual(toArray(osc.writeString('123')))
+		expect(toArray(untypedOsc.writeString(true))).toEqual(toArray(osc.writeString('true')))
+		expect(toArray(untypedOsc.writeString(undefined))).toEqual(toArray(osc.writeString('undefined')))
+	})
+
 	test('writeString throws for a string containing a null character', () => {
 		expect(() => osc.writeString('a\u0000b')).toThrow(
 			'An OSC string cannot contain a null character. String was: "a\\u0000b"'
@@ -221,6 +227,21 @@ describe('Numbers', () => {
 			expect(osc.readInt64(dv(osc.writeInt64(-Infinity)), { idx: 0 })).toBe(-(2n ** 63n))
 		})
 
+		test('writeInt64 of a numeric string, such as a config value, reading integers exactly', () => {
+			expect(osc.readInt64(dv(untypedOsc.writeInt64('5')), { idx: 0 })).toBe(5n)
+			expect(osc.readInt64(dv(untypedOsc.writeInt64(' -5 ')), { idx: 0 })).toBe(-5n)
+			expect(osc.readInt64(dv(untypedOsc.writeInt64('+9007199254740993')), { idx: 0 })).toBe(9007199254740993n)
+			expect(osc.readInt64(dv(untypedOsc.writeInt64('99999999999999999999')), { idx: 0 })).toBe(2n ** 63n - 1n)
+			expect(osc.readInt64(dv(untypedOsc.writeInt64('-1.5')), { idx: 0 })).toBe(-1n)
+			expect(osc.readInt64(dv(untypedOsc.writeInt64('1e3')), { idx: 0 })).toBe(1000n)
+		})
+
+		test('writeInt64 throws for a value that is not a number, rather than writing an arbitrary one', () => {
+			for (const val of ['abc', '', ' ', { high: 0, low: 5 }, null, undefined, true]) {
+				expect(() => untypedOsc.writeInt64(val)).toThrow("An int64 ('h') value must be a bigint")
+			}
+		})
+
 		test('writeInt64 clamps values outside the int64 range, rather than wrapping', () => {
 			expect(toArray(osc.writeInt64(2n ** 64n))).toEqual([127, 255, 255, 255, 255, 255, 255, 255])
 			expect(toArray(osc.writeInt64(-(2n ** 64n)))).toEqual([128, 0, 0, 0, 0, 0, 0, 0])
@@ -244,6 +265,10 @@ describe('Characters', () => {
 	test('writeChar32 writes the first character code', () => {
 		expect(toArray(osc.writeChar32('zebra'))).toEqual([0, 0, 0, 122])
 		expect(toArray(osc.writeChar32('é'))).toEqual([0, 0, 0, 233])
+	})
+
+	test('writeChar32 converts other values to strings', () => {
+		expect(toArray(untypedOsc.writeChar32(7))).toEqual([0, 0, 0, 55])
 	})
 
 	test('writeChar32 of an empty string writes 0', () => {

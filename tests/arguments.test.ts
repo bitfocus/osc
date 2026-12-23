@@ -265,4 +265,23 @@ describe('Type inference', () => {
 		const encoded = osc.writeOscMessage({ address: '/a', args: [{ type: 'h', value: -5 }] })
 		expect(osc.readOscMessage(encoded).args).toEqual([{ type: 'h', value: -5n }])
 	})
+
+	test('a numeric string typed as an int64 is written as its value', () => {
+		const encoded = osc.writeOscMessage({ address: '/a', args: [{ type: 'h', value: '5' as any }] })
+		expect(osc.readOscMessage(encoded).args).toEqual([{ type: 'h', value: 5n }])
+	})
+
+	test('a number typed as a string is written as one', () => {
+		const encoded = osc.writeOscMessage({
+			address: '/a',
+			args: [
+				{ type: 's', value: 123 as any },
+				{ type: 'S', value: 4.5 as any },
+			],
+		})
+		expect(osc.readOscMessage(encoded).args).toEqual([
+			{ type: 's', value: '123' },
+			{ type: 'S', value: '4.5' },
+		])
+	})
 })
