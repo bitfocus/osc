@@ -47,7 +47,7 @@ The package is split up by what you need, so that you can import things by name,
 | Import from | For | Exports |
 | --- | --- | --- |
 | `@companion-app/osc` | Sending and receiving over UDP and TCP | `OscUdpPort`, `OscTcpPort`, `createOscTimeTag`, and the [types](#types) |
-| `@companion-app/osc/codec` | Encoding and decoding packets, without a port | `readOscPacket`, `writeOscPacket`, `readOscMessage`, `writeOscMessage`, `writeOscBundle` |
+| `@companion-app/osc/codec` | Encoding and decoding packets, without a port | `readOscPacket`, `readOscPacketWithLength`, `writeOscPacket`, `readOscMessage`, `writeOscMessage`, `writeOscBundle` |
 | `@companion-app/osc/transport` | [Writing your own transport](#writing-your-own-transport) | `OscPort`, `OscStreamPort`, `closedPortError`, `emitClosedPortError` |
 | `@companion-app/osc/framing` | Framing data for a stream yourself | `slip`, `sizeCount` |
 
@@ -222,6 +222,8 @@ const packet = readOscPacket(bytes); // { address: "/volume", args: [{ type: "f"
 ```
 
 `writeOscPacket(packet, options)` takes the same `strictTypes` and `lenientAddresses` options as the ports, and `readOscPacket(bytes, options)` the `lenientAddresses` option. `readOscMessage` and `writeOscMessage` do the same for just messages, and `writeOscBundle` for just bundles; read a bundle with `readOscPacket`. Reading throws an `Error` for a malformed packet, and writing for an invalid one.
+
+Bytes left over after a message are ignored, as some devices pad their datagrams with junk. To read a packet from data that may continue with more, such as several packets back to back from an unframed stream, `readOscPacketWithLength(bytes, options)` returns `{ packet, byteLength }`, where `byteLength` is how many bytes the packet took up. A message ends after its last argument; a bundle has no size of its own, so it takes up all of the data.
 
 Writing your own transport
 --------------------------

@@ -1033,8 +1033,10 @@ export function readMessageContents(
 
 	// OSC 1.0: "some older implementations of OSC may omit the OSC Type Tag string. Until all such implementations are
 	// updated, OSC implementations should be robust in the case of a missing OSC Type Tag String". A message that ends
-	// after its address has no arguments; one with more data but no type tags can't be read, and readArguments throws.
-	const args = offsetState.idx >= len ? [] : readArguments(dv, offsetState)
+	// after its address, or is followed straight away by another packet (an address or bundle, in a stream with no
+	// framing), has no arguments; one with other data but no type tags can't be read, and readArguments throws.
+	const next = offsetState.idx < len ? dv.getUint8(offsetState.idx) : undefined
+	const args = next === undefined || next === 0x2f || next === 0x23 ? [] : readArguments(dv, offsetState)
 
 	return {
 		address: address,
@@ -1189,6 +1191,9 @@ export function readBundleContents(
 /**
  * Reads an OSC packet, which may consist of either a bundle or a message.
  *
+ * Bytes left over after a message are ignored, as some devices pad their datagrams with junk. To learn where a packet
+ * ends, such as to read several packets back to back, use readOscPacketWithLength.
+ *
  * @param data an array of bytes to read from
  * @param options read options (only lenientAddresses applies to reading)
  * @param offsetState an offsetState object that stores the current offset into data
@@ -1201,12 +1206,31 @@ export function readOscPacket(
 	offsetState?: OffsetState,
 	len?: number
 ): OscPacket {
+	return readPacketAt(data, options, offsetState ?? { idx: 0 }, len)
+}
+
+/**
+ * Reads an OSC packet from the start of some data, which may continue with more data (such as another packet), and
+ * returns it with the number of bytes it took up. A message ends after its last argument. A bundle has no size of its
+ * own, so it takes up all of the data.
+ *
+ * @param data an array of bytes to read from
+ * @param options read options (only lenientAddresses applies to reading)
+ * @return the packet, and the number of bytes it took up
+ */
+export function readOscPacketWithLength(
+	data: ByteSource,
+	options?: OscOptions
+): { packet: OscPacket; byteLength: number } {
+	const offsetState = { idx: 0 }
+	const packet = readPacketAt(data, options, offsetState)
+	return { packet, byteLength: offsetState.idx }
+}
+
+function readPacketAt(data: ByteSource, options: OscOptions | undefined, offsetState: OffsetState, len?: number) {
 	const dv = dataView(data, (data as ArrayBufferView).byteOffset, (data as ArrayBufferView).byteLength)
 
 	len = len === undefined ? dv.byteLength : len
-	offsetState = offsetState || {
-		idx: 0,
-	}
 
 	const header = readString(dv, offsetState)
 

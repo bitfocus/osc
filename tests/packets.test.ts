@@ -183,6 +183,49 @@ describe('Messages', () => {
 		expect(osc.readOscPacket(new Uint8Array(bytes))).toMatchObject({ packets: [{ address: '/foo', args: [] }] })
 	})
 
+	test('bytes left over after a message are ignored, as some devices pad datagrams with junk', () => {
+		const message = { address: '/a', args: [{ type: 'i', value: 1 }] }
+		const bytes = toArray(osc.writeOscMessage({ address: '/a', args: [1] }))
+		for (const extra of [
+			[0, 0, 0, 0],
+			[1, 2, 3],
+			[0xff, 0x2c, 0x69, 0],
+		]) {
+			expect(osc.readOscPacket(new Uint8Array([...bytes, ...extra]))).toEqual(message)
+			expect(osc.readOscMessage(new Uint8Array([...bytes, ...extra]))).toEqual(message)
+		}
+	})
+
+	test('readOscPacketWithLength reads a packet from the start of the data, returning the bytes it took up', () => {
+		const first = toArray(osc.writeOscMessage({ address: '/a', args: [1, 'xyz'] }))
+		const second = toArray(osc.writeOscMessage({ address: '/b' }))
+		const bytes = new Uint8Array([...first, ...second])
+
+		const { packet, byteLength } = osc.readOscPacketWithLength(bytes)
+		expect(packet).toEqual({
+			address: '/a',
+			args: [
+				{ type: 'i', value: 1 },
+				{ type: 's', value: 'xyz' },
+			],
+		})
+		expect(byteLength).toBe(first.length)
+		expect(osc.readOscPacketWithLength(bytes.subarray(byteLength))).toEqual({
+			packet: { address: '/b', args: [] },
+			byteLength: second.length,
+		})
+	})
+
+	test('readOscPacketWithLength ends a message without a type tag string where the next packet starts', () => {
+		const bytes = new Uint8Array([...oscString('/a'), ...oscString('/b'), ...oscString('#bundle')])
+		expect(osc.readOscPacketWithLength(bytes)).toEqual({ packet: { address: '/a', args: [] }, byteLength: 4 })
+	})
+
+	test('readOscPacketWithLength takes a bundle to be all of the data', () => {
+		const bundle = osc.writeOscBundle({ timeTag: { raw: [0, 1] }, packets: [{ address: '/a' }] })
+		expect(osc.readOscPacketWithLength(bundle).byteLength).toBe(bundle.byteLength)
+	})
+
 	test('a message with data but no type tag string throws', () => {
 		expect(() => osc.readOscMessage(new Uint8Array([...oscString('/foo'), 0, 0, 0, 1]))).toThrow(
 			'A malformed type tag string was found'

@@ -4,4 +4,11 @@
  * '@companion-app/osc/codec': encoding and decoding OSC packets, without a port.
  */
 
-export { readOscMessage, readOscPacket, writeOscBundle, writeOscMessage, writeOscPacket } from './osc.js'
+export {
+	readOscMessage,
+	readOscPacket,
+	readOscPacketWithLength,
+	writeOscBundle,
+	writeOscMessage,
+	writeOscPacket,
+} from './osc.js'

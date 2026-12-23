@@ -15,6 +15,7 @@ describe('Package entry points', () => {
 		expect(Object.keys(codec).sort()).toEqual([
 			'readOscMessage',
 			'readOscPacket',
+			'readOscPacketWithLength',
 			'writeOscBundle',
 			'writeOscMessage',
 			'writeOscPacket',
