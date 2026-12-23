@@ -156,6 +156,40 @@ describe('OscUdpPort', () => {
 		expect((await error)[0].code).toBe('EADDRINUSE')
 	})
 
+	test('after failing to bind, the port can be opened again', async () => {
+		const first = await openUDPPort()
+		const localPort = first.socket!.address().port
+		const second = new osc.OscUdpPort({ localAddress: '127.0.0.1', localPort })
+		openPorts.push(second)
+
+		const error = nextEvent(second, 'error')
+		second.open()
+		await error
+		expect(second.socket).toBeUndefined()
+
+		// Sending fails as for a closed port, rather than going nowhere
+		const sendError = nextEvent(second, 'error')
+		second.send(message)
+		expect((await sendError)[0].message).toMatch("Can't send packets on a closed port")
+
+		first.close()
+		const ready = nextEvent(second, 'ready')
+		second.open()
+		await ready
+		expect(second.socket!.address().port).toBe(localPort)
+	})
+
+	test('errors after binding keep the socket', () => {
+		const socket = fakeSocket()
+		vi.spyOn(dgramModule, 'createSocket').mockReturnValueOnce(socket)
+		const port = new osc.OscUdpPort({})
+		port.on('error', () => {})
+		port.open()
+		socket.emit('error', new Error('later'))
+		expect(port.socket).toBe(socket)
+		expect(socket.close).not.toHaveBeenCalled()
+	})
+
 	test('enables broadcast once bound, when asked', async () => {
 		const spy = vi.spyOn((await import('node:dgram')).Socket.prototype, 'setBroadcast')
 		try {

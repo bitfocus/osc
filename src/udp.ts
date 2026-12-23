@@ -84,11 +84,18 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 			ipv6Only: this.options.ipv6Only,
 		}))
 
+		let bound = false
 		socket.on('error', (error) => {
+			if (!bound && this.#socket === socket) {
+				// Binding failed (eg EADDRINUSE). Forget the socket, so that open() can try again.
+				this.#socket = undefined
+				socket.close()
+			}
 			this.emit('error', error)
 		})
 
 		socket.bind(this.options.localPort, this.options.localAddress, () => {
+			bound = true
 			this.setupMulticast(socket)
 
 			if (this.options.broadcast) {
