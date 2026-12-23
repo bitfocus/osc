@@ -172,6 +172,35 @@ describe('OscTcpPort', () => {
 		expect(await closed).toEqual([false])
 	})
 
+	test('reconnecting with open emits each event once', async () => {
+		const { server, port } = await startServer()
+		const client = new osc.OscTcpPort({ address: '127.0.0.1', port })
+		cleanup.push(() => client.socket!.destroy())
+		const received = vi.fn()
+		const closed = vi.fn()
+		client.on('message', received)
+		client.on('close', closed)
+
+		for (let i = 0; i < 3; i++) {
+			const connection = nextEvent(server, 'oscConnection')
+			const ready = nextEvent(client, 'ready')
+			client.open()
+			await ready
+			const [serverPort] = await connection
+
+			const message = nextEvent(client, 'message')
+			serverPort.send({ address: '/round', args: [i] })
+			await message
+
+			const close = nextEvent(client, 'close')
+			client.socket!.destroy()
+			await close
+		}
+
+		expect(received).toHaveBeenCalledTimes(3)
+		expect(closed).toHaveBeenCalledTimes(3)
+	})
+
 	test('emits connection errors', async () => {
 		// Find a port with nothing listening on it
 		const { port } = await startServer()
@@ -220,6 +249,16 @@ describe('OscTcpPort', () => {
 			const port = new osc.OscTcpPort({ socket, address: '10.0.0.1', port: 9000 })
 			port.open()
 			expect(socket.connect).toHaveBeenCalledWith(9000, '10.0.0.1')
+		})
+
+		test('open listens to the socket only once', () => {
+			const socket = fakeSocket()
+			const port = new osc.OscTcpPort({ socket })
+			port.open()
+			port.open()
+			for (const event of ['data', 'error', 'close', 'connect']) {
+				expect(socket.listenerCount(event)).toBe(1)
+			}
 		})
 
 		test('sendRaw writes a Buffer to the socket', () => {

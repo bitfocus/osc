@@ -25,6 +25,7 @@ export interface OscTcpPortOptions extends OscStreamPortOptions {
 export class OscTcpPort extends OscStreamPort<undefined> {
 	declare readonly options: OscTcpPortOptions
 	#socket: net.Socket | undefined
+	#listeningTo: net.Socket | undefined
 
 	/** The port's socket, once it has one */
 	get socket(): net.Socket | undefined {
@@ -67,6 +68,10 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 
 	private listen(): void {
 		const socket = this.#socket as net.Socket
+
+		// open() reconnects the same socket, which is already being listened to
+		if (this.#listeningTo === socket) return
+		this.#listeningTo = socket
 
 		socket.on('data', (msg) => {
 			// Data is only a string if an encoding has been set on the socket, which would break decoding the framing anyway
