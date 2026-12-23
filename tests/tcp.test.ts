@@ -370,7 +370,7 @@ describe('OscTcpPort', () => {
 			const port = new osc.OscTcpPort({ socket })
 			const bytes = new Uint8Array([1, 2, 3])
 			port.sendRaw(bytes)
-			expect(socket.write).toHaveBeenCalledWith(bytes)
+			expect(socket.write).toHaveBeenCalledWith(bytes, expect.any(Function))
 		})
 
 		test('sendRaw emits an error, and writes nothing, once the socket is no longer writable', () => {
@@ -411,6 +411,38 @@ describe('OscTcpPort', () => {
 			;(socket as { destroyed: boolean }).destroyed = true
 			new osc.OscTcpPort({ socket }).close()
 			expect(socket.end).not.toHaveBeenCalled()
+		})
+
+		test('sendRaw leaves a write error reported by the socket to its error event', () => {
+			const socket = fakeSocket()
+			const port = new osc.OscTcpPort({ socket })
+			const onError = vi.fn()
+			port.on('error', onError)
+			port.sendRaw(new Uint8Array([1]))
+			socket.write.mock.calls[0][1](new Error('EPIPE'))
+			expect(onError).not.toHaveBeenCalled()
+		})
+
+		test('sendAsync resolves once written, and rejects if writing fails, without emitting an error', async () => {
+			const socket = fakeSocket()
+			const port = new osc.OscTcpPort({ socket })
+			const onError = vi.fn()
+			port.on('error', onError)
+
+			const sent = port.sendAsync(message)
+			expect(toArray(socket.write.mock.calls[0][0])).toEqual(toArray(slip.encode(osc.writeOscPacket(message))))
+			socket.write.mock.calls[0][1]()
+			await sent
+
+			const failed = port.sendAsync(message)
+			const err = new Error('EPIPE')
+			socket.write.mock.calls[1][1](err)
+			await expect(failed).rejects.toBe(err)
+
+			await expect(port.sendAsync({ address: 'bad' })).rejects.toThrow('An OSC message must contain a valid address')
+			socket.writable = false
+			await expect(port.sendAsync(message)).rejects.toThrow("Can't send packets on a closed port")
+			expect(onError).not.toHaveBeenCalled()
 		})
 	})
 

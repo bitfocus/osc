@@ -9,7 +9,7 @@
 
 import dgram from 'node:dgram'
 import net from 'node:net'
-import { emitClosedPortError, OscPort, type OscPortOptions } from './port.js'
+import { closedPortError, OscPort, type OscPortOptions } from './port.js'
 import type { OscPacketInput } from './types.js'
 
 export interface OscUdpPortOptions extends OscPortOptions {
@@ -136,10 +136,18 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 
 	/**
 	 * Sends a packet, to the given address and port or else the remoteAddress and remotePort options. An invalid packet
-	 * isn't sent, and emits an error.
+	 * isn't sent, and emits an error, as does failing to send it.
 	 */
 	override send(packet: OscPacketInput, address?: string, port?: number): void {
 		super.send(packet, address, port)
+	}
+
+	/**
+	 * Sends a packet, as send() does, resolving once it has been sent, and rejecting if it is invalid or sending it
+	 * fails, rather than emitting an error.
+	 */
+	override async sendAsync(packet: OscPacketInput, address?: string, port?: number): Promise<void> {
+		return super.sendAsync(packet, address, port)
 	}
 
 	/**
@@ -147,28 +155,47 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 	 * an IPv4 address is sent to as its IPv4-mapped IPv6 address.
 	 */
 	override sendRaw(encoded: Uint8Array | ArrayLike<number>, address?: string, port?: number): void {
+		this.#send(encoded, address, port, (err) => {
+			if (err) this.emit('error', err)
+		})
+	}
+
+	/** Sends encoded bytes, as sendRaw() does, resolving once they have been sent, and rejecting if that fails */
+	override async sendRawAsync(encoded: Uint8Array | ArrayLike<number>, address?: string, port?: number): Promise<void> {
+		return new Promise((resolve, reject) => {
+			this.#send(encoded, address, port, (err) => (err ? reject(err) : resolve()))
+		})
+	}
+
+	/** Sends bytes, calling back once they have been sent, or with an error (straight away, if they can't be sent) */
+	#send(
+		encoded: Uint8Array | ArrayLike<number>,
+		address: string | undefined,
+		port: number | undefined,
+		callback: (err?: Error | null) => void
+	): void {
 		if (!this.#socket) {
-			emitClosedPortError(this)
+			callback(closedPortError())
 			return
 		}
-
-		const length =
-			(encoded as Uint8Array).byteLength !== undefined ? (encoded as Uint8Array).byteLength : encoded.length
 
 		// The constructor always sets a remote address
 		address = address || this.options.remoteAddress!
 		port = port !== undefined ? port : this.options.remotePort
+
+		const bytes = ArrayBuffer.isView(encoded) ? encoded : Uint8Array.from(encoded)
 
 		// A dual-stack udp6 socket reaches IPv4 hosts at their IPv4-mapped IPv6 addresses
 		if (this.socketType() === 'udp6' && !this.options.ipv6Only && net.isIPv4(address)) {
 			address = '::ffff:' + address
 		}
 
-		this.#socket.send(encoded as Uint8Array, 0, length, port, address, (err) => {
-			if (err) {
-				this.emit('error', err)
-			}
-		})
+		try {
+			this.#socket.send(bytes, 0, bytes.byteLength, port, address, callback)
+		} catch (err) {
+			// dgram throws for some bad arguments, such as an out of range port
+			callback(err as Error)
+		}
 	}
 
 	close(): void {

@@ -25,7 +25,8 @@ export interface OscPortEvents<TInfo = unknown> {
 	/** The underlying connection has closed. TCP passes whether this was due to an error. */
 	close: [hadError?: boolean]
 	/**
-	 * Something went wrong with the port, such as a socket error, or sending an invalid packet. Errors in the data
+	 * Something went wrong with the port, such as a socket error, or send() failing (an invalid packet, or a closed
+	 * port); sendAsync() reports its failures to its caller instead. Errors in the data
 	 * received are emitted as decodeError instead, so that a bad packet from the network can't crash the process.
 	 */
 	error: [error: Error]
@@ -76,18 +77,22 @@ export function fireBundleEvents<TInfo>(
 	}
 }
 
+/** The error for an attempt to send on a port that isn't open */
+export function closedPortError(msg?: string): Error {
+	return new Error(msg || "Can't send packets on a closed port. Please open (or reopen) it by calling open().")
+}
+
 /** Emits the error for an attempt to send on a port that isn't open */
 export function emitClosedPortError(port: OscPort<any>, msg?: string): void {
-	msg = msg || "Can't send packets on a closed port. Please open (or reopen) it by calling open()."
-
-	port.emit('error', new Error(msg))
+	port.emit('error', closedPortError(msg))
 }
 
 /**
  * The base of all transports, for message-based transports where each chunk of data received is a whole OSC packet.
  *
  * A transport implements sendRaw(), and emits data events for the data it receives (and ready, close and error as
- * appropriate). Encoding, decoding, and the osc, message, bundle and raw events are handled here.
+ * appropriate). It can also implement sendRawAsync(), so that sendAsync() can tell when the data has been sent.
+ * Encoding, decoding, and the osc, message, bundle and raw events are handled here.
  */
 export class OscPort<TInfo = unknown> extends EventEmitter<OscPortEvents<TInfo>> {
 	readonly options: OscPortOptions
@@ -112,8 +117,18 @@ export class OscPort<TInfo = unknown> extends EventEmitter<OscPortEvents<TInfo>>
 		const encoded = this.encodePacket(oscPacket)
 		if (!encoded) return
 
-		// A Buffer over the same memory, rather than a copy
-		this.sendRaw(Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength), ...args)
+		this.sendRaw(encoded, ...args)
+	}
+
+	/**
+	 * Sends a packet, like send(), but reports failure to the caller rather than as an error event: the promise rejects
+	 * if the packet is invalid, the port is closed, or (for transports that say when data has been sent, such as UDP and
+	 * TCP) sending fails, and resolves once the packet has been sent. Errors of the connection itself, such as a TCP
+	 * connection breaking, are still error events.
+	 */
+	async sendAsync(oscPacket: OscPacketInput, ...args: any[]): Promise<void> {
+		const encoded = this.encode(oscPacket)
+		await this.sendRawAsync(encoded, ...args)
 	}
 
 	/** Opens the underlying connection. Transports implement this. */
@@ -121,24 +136,39 @@ export class OscPort<TInfo = unknown> extends EventEmitter<OscPortEvents<TInfo>>
 		throw new Error('open is not implemented by this port')
 	}
 
-	/** Sends encoded bytes. Transports implement this. */
+	/** Sends encoded bytes, emitting an error if that fails. Transports implement this. */
 	sendRaw(_encoded: Uint8Array, ..._args: any[]): void {
 		throw new Error('sendRaw is not implemented by this port')
+	}
+
+	/**
+	 * Sends encoded bytes, resolving once they have been sent, and rejecting (rather than emitting an error) if that
+	 * fails. A transport that can tell when data has been sent implements this; otherwise it calls sendRaw(), and
+	 * resolves once that returns, with any failure emitted as an error event.
+	 */
+	async sendRawAsync(encoded: Uint8Array, ...args: any[]): Promise<void> {
+		this.sendRaw(encoded, ...args)
+	}
+
+	/**
+	 * Encodes a packet (and frames it, for a stream port), as a Buffer, throwing if it isn't valid.
+	 */
+	protected encode(packet: OscPacketInput): Uint8Array {
+		const encoded = writeOscPacket(packet, this.options)
+		// A Buffer over the same memory, rather than a copy
+		return Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
 	}
 
 	/**
 	 * Encodes a packet, emitting an error (and returning undefined) if it isn't valid.
 	 */
 	protected encodePacket(packet: OscPacketInput): Uint8Array | undefined {
-		let encoded: Uint8Array | undefined
-
 		try {
-			encoded = writeOscPacket(packet, this.options)
+			return this.encode(packet)
 		} catch (err) {
 			this.emit('error', err as Error)
+			return undefined
 		}
-
-		return encoded
 	}
 
 	/**
@@ -238,27 +268,21 @@ export class OscStreamPort<TInfo = unknown> extends OscPort<TInfo> {
 		}
 	}
 
-	protected override encodePacket(packet: OscPacketInput): Uint8Array | undefined {
-		let framed: Uint8Array | undefined
-
-		try {
-			const encoded = writeOscPacket(packet, this.options)
-			switch (this.options.framing) {
-				case 'slip':
-					framed = slip.encode(encoded)
-					break
-				case 'size-count':
-					framed = sizeCount.encode(encoded)
-					break
-				default:
-					framed = encoded
-					break
-			}
-		} catch (err) {
-			this.emit('error', err as Error)
+	protected override encode(packet: OscPacketInput): Uint8Array {
+		const encoded = writeOscPacket(packet, this.options)
+		let framed: Uint8Array
+		switch (this.options.framing) {
+			case 'slip':
+				framed = slip.encode(encoded)
+				break
+			case 'size-count':
+				framed = sizeCount.encode(encoded)
+				break
+			default:
+				framed = encoded
+				break
 		}
-
-		return framed
+		return Buffer.from(framed.buffer, framed.byteOffset, framed.byteLength)
 	}
 
 	/**

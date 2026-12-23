@@ -22,7 +22,12 @@ describe('Package entry points', () => {
 	})
 
 	test('@companion-app/osc/transport', () => {
-		expect(Object.keys(transport).sort()).toEqual(['OscPort', 'OscStreamPort', 'emitClosedPortError'])
+		expect(Object.keys(transport).sort()).toEqual([
+			'OscPort',
+			'OscStreamPort',
+			'closedPortError',
+			'emitClosedPortError',
+		])
 	})
 
 	test('@companion-app/osc/framing', () => {

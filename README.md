@@ -48,7 +48,7 @@ The package is split up by what you need, so that you can import things by name,
 | --- | --- | --- |
 | `@companion-app/osc` | Sending and receiving over UDP and TCP | `OscUdpPort`, `OscTcpPort`, `createOscTimeTag`, and the [types](#types) |
 | `@companion-app/osc/codec` | Encoding and decoding packets, without a port | `readOscPacket`, `writeOscPacket`, `readOscMessage`, `writeOscMessage`, `writeOscBundle` |
-| `@companion-app/osc/transport` | [Writing your own transport](#writing-your-own-transport) | `OscPort`, `OscStreamPort`, `emitClosedPortError` |
+| `@companion-app/osc/transport` | [Writing your own transport](#writing-your-own-transport) | `OscPort`, `OscStreamPort`, `closedPortError`, `emitClosedPortError` |
 | `@companion-app/osc/framing` | Framing data for a stream yourself | `slip`, `sizeCount` |
 
 Ports
@@ -60,6 +60,7 @@ Ports
 | --- | --- |
 | `open()` | Opens the port: binds the UDP socket, or connects to the TCP server. `OscTcpPort` also takes `open(address?, port?)`, to connect somewhere other than its options say |
 | `send(packet, address?, port?)` | Sends a message or bundle. For UDP, to the given address and port, or else the `remoteAddress` and `remotePort` options. For TCP, `send(packet)`, to the connected peer. In TypeScript, packets and these arguments are type-checked, so eg `{ type: "f", value: "abc" }` is a compile error |
+| `sendAsync(packet, address?, port?)` | Sends a packet as `send()` does, but returns a `Promise`, which resolves once the packet has been sent (for UDP, handed to the network; for TCP, written to the connection), and rejects if the packet is invalid, the port isn't open, or sending it fails. These failures are reported only to the caller, not as `error` events, so they can be told apart from the connection itself failing, which is still an `error` event |
 | `close()` | Closes the port. For TCP, anything already sent is flushed, and then the connection is closed in both directions, without waiting for the other end to close its side. A closed port can be opened again, by calling `open()` |
 
 These properties, which are read-only:
@@ -81,7 +82,7 @@ And these events:
 | `raw` | `data`, `info` | The bytes of each packet received, as a `Uint8Array` |
 | `data` | `data`, `info` | Each chunk of data the socket received, before it is decoded (and, for TCP, before the packets are reassembled from the framing) |
 | `close` | `hadError` | The port closed. For TCP, `hadError` says whether that was due to an error; for UDP it is `undefined` |
-| `error` | `error` | Something went wrong, such as a socket error, sending an invalid packet (which isn't sent), sending on a port that isn't open, or an exception thrown by one of your `message`, `bundle` or `osc` listeners. Always an `Error`; socket errors have a `code`, such as `"EADDRINUSE"` |
+| `error` | `error` | Something went wrong, such as a socket error, `send()` failing (an invalid packet, which isn't sent, or a port that isn't open), or an exception thrown by one of your `message`, `bundle` or `osc` listeners. Always an `Error`; socket errors have a `code`, such as `"EADDRINUSE"` |
 | `decodeError` | `error`, `info` | Data was received that couldn't be decoded: a malformed packet, or for TCP a framing error such as an oversized packet. The data is dropped |
 
 For UDP, `info` is the sender's `dgram.RemoteInfo` (`address`, `port`, `family` and `size`). For TCP, it is `undefined`.
@@ -229,7 +230,7 @@ The transports that osc.js had and this fork doesn't (Web Sockets, serial ports)
 * `OscPort`, for message-based transports, where each chunk of data received is one whole packet (like UDP, or Web Sockets).
 * `OscStreamPort`, for stream-based transports (like TCP, or serial ports). It frames the packets sent, and reassembles those received from data that may arrive split across chunks, as its `framing` option says (SLIP by default).
 
-The subclass implements `sendRaw(encoded)` to write the encoded bytes (a `Buffer`, when called by `send()`), emits `data` (with the bytes, and optionally some information about where they came from, which the `message` and other events pass on as `info`) for each chunk it receives, and emits `ready`, `close` and `error` as appropriate. It usually also implements `open()` and `close()`. Encoding, decoding, framing, and the `osc`, `message`, `bundle`, `raw` and `decodeError` events are all handled by the base class, whose protected `encodePacket(packet)` and `decodePacket(data, info)` a subclass can override.
+The subclass implements `sendRaw(encoded)` to write the encoded bytes (a `Buffer`, when called by `send()`), emitting an `error` if that fails. It can also implement `sendRawAsync(encoded)`, returning a `Promise` that resolves once the bytes have been sent, and rejects (rather than emitting an `error`) if that fails, for `sendAsync()`; without it, `sendAsync()` resolves once `sendRaw()` returns. `closedPortError()` makes the error for a port that isn't open. It emits `data` (with the bytes, and optionally some information about where they came from, which the `message` and other events pass on as `info`) for each chunk it receives, and emits `ready`, `close` and `error` as appropriate. It usually also implements `open()` and `close()`. Encoding, decoding, framing, and the `osc`, `message`, `bundle`, `raw` and `decodeError` events are all handled by the base class, whose protected `encodePacket(packet)` and `decodePacket(data, info)` a subclass can override.
 
 An `OscStreamPort` subclass that starts a new stream, such as by reconnecting, should call the protected `resetDecoder()` first, so that a packet cut short at the end of the old stream isn't joined to the start of the new one. Both framing decoders also have a `reset()` method, for a transport that uses them itself.
 

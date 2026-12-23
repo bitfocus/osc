@@ -350,6 +350,59 @@ describe('OscUdpPort', () => {
 			expect(port.socket).toBe(socket)
 		})
 
+		test('emits an error for dgram throwing on bad arguments', () => {
+			const socket = fakeSocket()
+			const err = new RangeError('bad port')
+			socket.send.mockImplementation(() => {
+				throw err
+			})
+			const port = new osc.OscUdpPort({ socket })
+			const onError = vi.fn()
+			port.on('error', onError)
+			port.sendRaw(new Uint8Array(4), '10.0.0.1', 99999)
+			expect(onError).toHaveBeenCalledWith(err)
+		})
+
+		describe('sendAsync', () => {
+			test('resolves once the packet has been sent', async () => {
+				const socket = fakeSocket()
+				const port = new osc.OscUdpPort({ socket, remoteAddress: '10.0.0.1', remotePort: 9000 })
+				let settled = false
+				const sent = port.sendAsync(message).then(() => (settled = true))
+				await new Promise((resolve) => setImmediate(resolve))
+				expect(settled).toBe(false)
+				socket.send.mock.calls[0][5](null)
+				await sent
+				expect(toArray(socket.send.mock.calls[0][0])).toEqual(toArray(osc.writeOscPacket(message)))
+			})
+
+			test('rejects, rather than emitting an error, if sending fails', async () => {
+				const socket = fakeSocket()
+				const port = new osc.OscUdpPort({ socket })
+				const onError = vi.fn()
+				port.on('error', onError)
+
+				const sent = port.sendAsync(message, '10.0.0.1', 9000)
+				const err = new Error('send failed')
+				socket.send.mock.calls[0][5](err)
+				await expect(sent).rejects.toBe(err)
+
+				await expect(port.sendAsync({ address: 'bad' })).rejects.toThrow('An OSC message must contain a valid address')
+				port.close()
+				await expect(port.sendAsync(message, '10.0.0.1', 9000)).rejects.toThrow("Can't send packets on a closed port")
+
+				expect(onError).not.toHaveBeenCalled()
+			})
+
+			test('over a real socket', async () => {
+				const receiver = await openUDPPort()
+				const sender = await openUDPPort({ remotePort: receiver.socket!.address().port })
+				const received = nextEvent(receiver, 'message')
+				await sender.sendAsync(message)
+				expect((await received)[0]).toEqual(receivedMessage)
+			})
+		})
+
 		test('close closes the socket', () => {
 			const socket = fakeSocket()
 			new osc.OscUdpPort({ socket }).close()

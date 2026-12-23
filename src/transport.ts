@@ -5,6 +5,7 @@
  */
 
 export {
+	closedPortError,
 	emitClosedPortError,
 	OscPort,
 	OscStreamPort,

@@ -8,7 +8,7 @@
  */
 
 import net from 'node:net'
-import { emitClosedPortError, OscStreamPort, type OscStreamPortOptions } from './port.js'
+import { closedPortError, OscStreamPort, type OscStreamPortOptions } from './port.js'
 import type { OscPacketInput } from './types.js'
 
 export interface OscTcpPortOptions extends OscStreamPortOptions {
@@ -107,18 +107,41 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 		super.send(packet)
 	}
 
+	/**
+	 * Sends a packet, as send() does, resolving once it has been written to the connection, and rejecting if it is
+	 * invalid, the port isn't open, or writing it fails, rather than emitting an error. The connection breaking is still
+	 * an error event.
+	 */
+	override async sendAsync(packet: OscPacketInput): Promise<void> {
+		return super.sendAsync(packet)
+	}
+
 	override sendRaw(encoded: Uint8Array): void {
+		// A write that fails because the connection broke is reported by the socket's own error event
+		this.#write(encoded, (err, fromSocket) => {
+			if (err && !fromSocket) this.emit('error', err)
+		})
+	}
+
+	override async sendRawAsync(encoded: Uint8Array): Promise<void> {
+		return new Promise((resolve, reject) => {
+			this.#write(encoded, (err) => (err ? reject(err) : resolve()))
+		})
+	}
+
+	/** Writes bytes, calling back once they have been written, or with an error (and whether the socket reported it) */
+	#write(encoded: Uint8Array, callback: (err: Error | undefined, fromSocket: boolean) => void): void {
 		// Not yet opened, or closed (by close(), or by the other end). A socket that is still connecting is writable, and
 		// sends what is written once it connects.
 		if (!this.#socket || !this.#socket.writable) {
-			emitClosedPortError(this)
+			callback(closedPortError(), false)
 			return
 		}
 
 		try {
-			this.#socket.write(encoded)
+			this.#socket.write(encoded, (err) => callback(err ?? undefined, true))
 		} catch (err) {
-			this.emit('error', err as Error)
+			callback(err as Error, false)
 		}
 	}
 
