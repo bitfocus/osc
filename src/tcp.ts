@@ -9,6 +9,7 @@
 
 import net from 'node:net'
 import { emitClosedPortError, OscStreamPort, type OscStreamPortOptions } from './port.js'
+import type { OscPacketInput } from './types.js'
 
 export interface OscTcpPortOptions extends OscStreamPortOptions {
 	/** The address to connect to. Defaults to 127.0.0.1. */
@@ -99,6 +100,11 @@ export class OscTcpPort extends OscStreamPort<undefined> {
 		socket.on('connect', () => {
 			this.emit('ready')
 		})
+	}
+
+	/** Sends a packet to the connected peer. An invalid packet isn't sent, and emits an error. */
+	override send(packet: OscPacketInput): void {
+		super.send(packet)
 	}
 
 	override sendRaw(encoded: Uint8Array): void {

@@ -10,6 +10,7 @@
 import dgram from 'node:dgram'
 import net from 'node:net'
 import { emitClosedPortError, OscPort, type OscPortOptions } from './port.js'
+import type { OscPacketInput } from './types.js'
 
 export interface OscUdpPortOptions extends OscPortOptions {
 	/**
@@ -130,6 +131,14 @@ export class OscUdpPort extends OscPort<dgram.RemoteInfo> {
 			if (this.#socket === socket) this.#socket = undefined
 			this.emit('close')
 		})
+	}
+
+	/**
+	 * Sends a packet, to the given address and port or else the remoteAddress and remotePort options. An invalid packet
+	 * isn't sent, and emits an error.
+	 */
+	override send(packet: OscPacketInput, address?: string, port?: number): void {
+		super.send(packet, address, port)
 	}
 
 	/**

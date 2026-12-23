@@ -59,7 +59,7 @@ Ports
 | Method | Description |
 | --- | --- |
 | `open()` | Opens the port: binds the UDP socket, or connects to the TCP server. `OscTcpPort` also takes `open(address?, port?)`, to connect somewhere other than its options say |
-| `send(packet, address?, port?)` | Sends a message or bundle. For UDP, to the given address and port, or else the `remoteAddress` and `remotePort` options |
+| `send(packet, address?, port?)` | Sends a message or bundle. For UDP, to the given address and port, or else the `remoteAddress` and `remotePort` options. For TCP, `send(packet)`, to the connected peer. In TypeScript, packets and these arguments are type-checked, so eg `{ type: "f", value: "abc" }` is a compile error |
 | `close()` | Closes the port. A closed port can be opened again, by calling `open()` |
 
 These properties, which are read-only:

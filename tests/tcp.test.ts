@@ -385,6 +385,19 @@ describe('OscTcpPort', () => {
 		})
 	})
 
+	test('send takes only the packet, and is typed so', () => {
+		const socket = fakeSocket()
+		const port = new osc.OscTcpPort({ socket })
+		port.send(message)
+		expect(socket.write).toHaveBeenCalledTimes(1)
+
+		const typeChecks = () => {
+			// @ts-expect-error TCP sends to the connected peer, so takes no address or port
+			port.send(message, '10.0.0.1', 9000)
+		}
+		expect(typeChecks).toBeTypeOf('function')
+	})
+
 	test('sending before open emits an error', () => {
 		const port = new osc.OscTcpPort({})
 		const onError = vi.fn()

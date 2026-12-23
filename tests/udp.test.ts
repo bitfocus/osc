@@ -215,6 +215,21 @@ describe('OscUdpPort', () => {
 		expect(events).toEqual(['open', 'ready'])
 	})
 
+	test('send takes an optional address and port, and is typed so', () => {
+		const socket = fakeSocket()
+		const port = new osc.OscUdpPort({ socket })
+		port.send(message, '10.0.0.2', 9001)
+		expect(socket.send.mock.calls[0].slice(3, 5)).toEqual([9001, '10.0.0.2'])
+
+		const typeChecks = () => {
+			// @ts-expect-error the address must be a string, and the port a number
+			port.send(message, 9001, '10.0.0.2')
+			// @ts-expect-error a wrongly typed argument value
+			port.send({ address: '/a', args: [{ type: 'f', value: 'abc' }] })
+		}
+		expect(typeChecks).toBeTypeOf('function')
+	})
+
 	test('sending without a socket emits an error', () => {
 		const port = new osc.OscUdpPort({})
 		const onError = vi.fn()
