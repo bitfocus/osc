@@ -1,6 +1,6 @@
 {
 	"name": "@companion-app/osc",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "An Open Sound Control (OSC) library for Node.js, with UDP and TCP transports.",
 	"author": "Colin Clark",
 	"contributors": [

@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0](https://github.com/bitfocus/osc/compare/v0.2.0...v0.3.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* OscUdpPort binds to 0.0.0.0 (or ::) and any free port by default, rather than 127.0.0.1:57121, and has no default remoteAddress or remotePort. OscTcpPort has no default port. Set these options to keep the old behaviour.
+* untyped integer arguments are sent as int32 ('i') instead of float32 ('f'). Type them as { type: 'f', value } to keep sending floats.
+* invalid blob, MIDI, colour, character and NaN integer values throw (or emit an error when sent) instead of being sent as something else. OscBinaryInput is ArrayBuffer | ArrayBufferView | readonly number[].
+
+### Features
+
+* add a reuseAddr option for UDP ([9ddbf96](https://github.com/bitfocus/osc/commit/9ddbf9609d3bd312291d2fb1cdbd03d133de2b37))
+* add readOscPacketWithLength ([ad13ab4](https://github.com/bitfocus/osc/commit/ad13ab4029f3a8793d48855548c44c67a525de43))
+* add sendAsync, reporting send failures to the caller ([bea9477](https://github.com/bitfocus/osc/commit/bea947774e2f5381cd972d0e314d5cc6a8b433ef))
+* read packets that arrive back to back with framing 'none' ([42636ee](https://github.com/bitfocus/osc/commit/42636eebc077ea5af37303b4be1eadb0ed75565b))
+* send untyped integer arguments as int32 ([ad6ad95](https://github.com/bitfocus/osc/commit/ad6ad957e4f0da3d75411ad16e2adc0796162129))
+
+
+### Bug Fixes
+
+* bind UDP ports to all addresses by default, and drop the 57121 defaults ([89c4cdf](https://github.com/bitfocus/osc/commit/89c4cdfa6da778f5feb9712871935af3239db90d))
+* close OscTcpPort connections fully ([735977d](https://github.com/bitfocus/osc/commit/735977db53d41927451588f46a7a5d8f5ef76e66))
+* pass on the errors of a socket given to OscUdpPort ([89ffabd](https://github.com/bitfocus/osc/commit/89ffabd35c8027fb6a74b7689e785ccdccfe6f9c))
+* reject argument values that would be sent mangled ([01fac52](https://github.com/bitfocus/osc/commit/01fac52fb28b508b7d50de075a87a2567216b791))
+
 ## [0.2.0](https://github.com/bitfocus/osc/compare/v0.1.1...v0.2.0) (2026-12-23)
 
 
